@@ -71,6 +71,22 @@ APK 可在真机 RG DDS 上作为 HOME 启动器运行，中文界面，双屏�
      `apps`。
    - APK 内置 **Plaza dark / Plaza light**（`plaza*.json` + `plaza/`，1.5MB，来自 BananaLinux 0.8.0）。
 
+7. **存档/同步互通只读对比（2026-12-17）**
+   - 详细报告：[`docs/ANDROID-INTEROP.md`](ANDROID-INTEROP.md)（安卓 `save_norm.cpp`/`sync.cpp` 对 BananaLinux
+     0.8 的 `save_paths.cpp`/`save_adapt.cpp`/`save_vault.cpp`/`sync_romm.cpp` 与 `nds-saves`/`saves-flat` 脚本）。
+   - 已互通：`saves/`、`states/`、`saves/nds`（raw `.sav`）、`saves/psp`、RetroArch 非 GBA 平铺存档与状态、
+     DeSmuME footer 规则（122/40 字节）、Romhost 协议、RomM < 5.4 旧接口、LinkSave profile（哈希一致）、
+     `settings.conf` 共享键名。
+   - 阻断项：① **RomM 5.4+ slot 不兼容**（安卓跳过带 slot 的存档行并上传无 slot 行，原版只同步 `autosave` 槽）；
+     ② **GBA 存档目录**（安卓 `saves/<g>.srm`，原版 `saves/gba/<g>.srm`）；③ **无空存档检测**（各核心新存档模板）；
+     ④ 下载存档不做 footer 剪切/尺寸/扩展名校验。
+   - 风险：NDS 双模拟器一致性（mtime 新者胜 vs 内容 MD5 记录）、`DraStic`/`drastic` 目录大小写、
+     `romsync.json` 写回丢原版 `stateVersion`/`slots` 字段、`homesync_slot`/`homesync_slot_name`/`homesync_launch`
+     设置键缺失。
+   - 真机（RG DDS，只读）：`RetroArch/saves` 核心子目录（Snes9x/FCEUmm/Beetle PCE Fast）已归一为平铺 `saves/`；
+     `saves/nds/*.sav` 8 个、`DraStic/backup/*.dsv` 对应；`PSP/SAVEDATA` ↔ `saves/psp/SAVEDATA`；无 `saves/gba`
+     （当前无 GBA ROM）；无 `banana/romsync.json`（未配对，双机实测待第二台机器/服务器）。
+
 ### 真机验证（RG DDS，中文界面）
 
 - 插件：5 行开关显示与中文；切换 Syncthing/文件共享的配置写入、进程/端口停止、重启门控均符合预期（测试行已清）。
@@ -97,9 +113,12 @@ adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
 
 ## 路线图（未完成）
 
-- [ ] **存档/同步互通**：只读对比 `ui/src/save_norm.cpp` 与 BananaLinux 的 `save_paths.cpp` / `save_vault.cpp` /
-      `save_adapt.cpp`（目录约定、空存档模板、NDS raw `.sav` 与 footer），对齐 `settings.conf` 键名，双机实测
-      （安卓 ↔ BananaOS 原版）。
+- [ ] **存档/同步互通**：只读对比已完成（见 [`docs/ANDROID-INTEROP.md`](ANDROID-INTEROP.md)）。待做：
+  - [ ] P0-2 GBA 存档归一到 `saves/gba/`（`save_norm.cpp`）。
+  - [ ] P0-3/4 空存档检测、footer 剪切、扩展名/尺寸校验与下载上限（移植 `save_adapt` 规则）。
+  - [ ] P0-1 RomM 5.4+ slot 同步移植（`sync_romm` slots、`stateVersion 2`、`homesync_slot*` 设置）。
+  - [ ] P1 NDS 一致性记录、DraStic 路径大小写、`romsync.json` 字段保留。
+  - [ ] 双机实测（安卓 ↔ BananaOS 原版，需第二台机器或已配对 RomM/Romhost 服务器）。
 - [ ] 上游 0.7/0.8 功能按插件回移：随机游戏、Home row 改版、新版刮削页、家长控制、按游戏配置等。
 - [ ] 持续补齐 `GameInfo` 元数据（marquee / developer / publisher / players / esrb），让 Plaza 文库页完整显示。
 - [ ] 发布：整理 release 工作流与安装包。
