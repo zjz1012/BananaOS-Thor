@@ -17,6 +17,7 @@ namespace banana
 	{
 		std::string id, name, maker, folder, run, perf;
 		std::vector<std::string> exts;	// lower case, no dot
+		std::vector<std::string> aliases;	// systems.conf's aliases (folder names the card may use instead: DDS's roms/pce)
 		bool always = false;			// on the shelf with no games (the DS: a fresh card shows where games go)
 		bool flat = false;				// games only in the folder itself (ports: their own folders hold scripts too)
 		std::string changed;			// a command run when its folder changes (Game & Watch: names and covers)
@@ -95,6 +96,10 @@ namespace banana
 		void recordPlay(int game, long seconds, int achA = -1, int achB = 0);
 		std::function<void(const std::string&)> onCue;
 		bool twelveHour = false;
+		// a layout theme's zoom (its "behavior.zoom"), kept per view: "home", or a system's id. -1: none yet. In
+		// banana/zoom.txt, "<view> <level>" a line
+		int zoom(const std::string& view);
+		void setZoom(const std::string& view, int level);
 
 		// the battery: percent (-1 unknown) and whether it is charging (or full on the charger)
 		struct Power { int percent = -1; bool charging = false; };
@@ -141,6 +146,8 @@ namespace banana
 	private:
 		struct Look { std::string icon, maker; rnds::Color accent; bool hasAccent = false, app = false; };
 		std::string confPath, romRoot, dataDir, assets;
+		std::map<std::string, int> zooms;
+		bool zoomsRead = false;
 		std::vector<SystemDef> defs;
 		std::vector<Shelf> shelves;
 		std::map<std::string, Look> looks;

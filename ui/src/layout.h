@@ -34,9 +34,12 @@ namespace banana
 		int systemIndex() const override { return mSys; }
 		int gameIndex() const override { return mGame; }
 		bool press(Button b) override;
+		bool pressNamed(const std::string& name, bool* used) override;
+		std::string takeTapKey() override;
+		void timeLeftAt(float& x, float& y, float& room) const override;
 		bool touch(int screen, float x, float y, bool down) override;
 		bool touchMove(int screen, float x, float y) override;
-		void touchCancel() override { mDown = false; }
+		void touchCancel() override;
 		void update(double nowMs) override;
 		void render() override;
 		// the theme's screens.<name>.<top|bottom> drawn into the screen being drawn now (the host's other screens: the
@@ -59,6 +62,8 @@ namespace banana
 		struct Node;
 		struct Impl;
 	private:
+		bool endDrag();
+		bool runAction(const std::string& action);
 		std::unique_ptr<Impl> d;
 		rnds::Source* src;
 		rnds::Backend* be;

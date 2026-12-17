@@ -35,6 +35,12 @@ namespace banana
 		// the screensaver (main.cpp's Saver: the AYN Thor's OLED panels after a while untouched): on, the menu draws its
 		// theme's saver screens instead of its own; false when it has none (then the menu stays as it is)
 		virtual bool setSaver(bool /*on*/) { return false; }
+		// a layout theme's own buttons: "l2" / "r2" when it maps them (Plaza turns the page); used: the action did something
+		virtual bool pressNamed(const std::string&, bool* used) { *used = false; return false; }
+		// a button of a layout theme tapped on screen that the host handles (x: a game's page, start: Settings, select: Search)
+		virtual std::string takeTapKey() { return ""; }
+		// where the play time left today goes over the menu's status bar (Parental controls): x, y, room
+		virtual void timeLeftAt(float& x, float& y, float& room) const { x = 320; y = 32; room = 640; }
 		// workOnce guards what it shares with the drawing itself: the worker may run it without the UI's lock
 		virtual bool ownLocking() const { return false; }
 	};

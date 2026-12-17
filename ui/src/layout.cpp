@@ -55,7 +55,7 @@ namespace banana
 
 	// ---- the compiled theme ------------------------------------------------------------------------------------------
 	// hook's names by number
-	static constexpr const char* const hookNames[] = { "time", "view", "W", "H", "clock", "date", "battery", "charging", "batteryMode", "online", "motion", "brand", "accent", "accent.base", "accent.light", "accent.dark", "accent.band", "accent.low", "accent.ink", "accent.inkSub", "cursor", "scroll", "count", "moved", "entered", "dir", "systems.count", "systemCount", "games.count", "gameCount", "launch.t", "launch.progress", "empty", "empty.title", "empty.hint", "screenX", "screenY", "screenW", "screenH", "day", "paused", "month", "monthDay", "tabs" , "videoShowing" , "saverTime" };
+	static constexpr const char* const hookNames[] = { "time", "view", "W", "H", "clock", "date", "battery", "charging", "batteryMode", "online", "motion", "brand", "accent", "accent.base", "accent.light", "accent.dark", "accent.band", "accent.low", "accent.ink", "accent.inkSub", "cursor", "scroll", "count", "moved", "entered", "dir", "systems.count", "systemCount", "games.count", "gameCount", "launch.t", "launch.progress", "empty", "empty.title", "empty.hint", "zoom", "zoom.steps", "zoomed", "letter", "page", "pages", "screenX", "screenY", "screenW", "screenH", "day", "paused", "month", "monthDay", "tabs" , "videoShowing" , "saverTime" };
 	static int hookIndex(const std::string& v)
 	{
 		static const std::unordered_map<std::string, int> ids = [] { std::unordered_map<std::string, int> m; for (int i = 0; i < (int)(sizeof hookNames / sizeof hookNames[0]); i++) m.emplace(hookNames[i], i); return m; }();
@@ -74,7 +74,7 @@ namespace banana
 	}
 #define HOOK(name) (std::integral_constant<int, hookConst(name)>::value)
 	// sysField's names by number
-	static constexpr const char* const sysFieldNames[] = { "id", "name", "maker", "color", "accent", "icon", "games", "played", "time", "fav", "app", "hasResume", "resumeTitle", "resumeEyebrow", "resumeBox", "resumeCart", "resumeLabel", "resumeArt", "index", "resumeWhen", "recent1Art", "recent2Art" };
+	static constexpr const char* const sysFieldNames[] = { "id", "name", "maker", "color", "accent", "icon", "games", "played", "time", "fav", "app", "apps", "hasResume", "resumeTitle", "resumeEyebrow", "resumeBox", "resumeCart", "resumeLabel", "resumeArt", "index", "resumeWhen", "recent1Art", "recent2Art" };
 	static int sysFieldIndex(const std::string& v)
 	{
 		static const std::unordered_map<std::string, int> ids = [] { std::unordered_map<std::string, int> m; for (int i = 0; i < (int)(sizeof sysFieldNames / sizeof sysFieldNames[0]); i++) m.emplace(sysFieldNames[i], i); return m; }();
@@ -93,7 +93,7 @@ namespace banana
 	}
 #define SYSF(name) (std::integral_constant<int, sysFieldConst(name)>::value)
 	// gameField's names by number
-	static constexpr const char* const gameFieldNames[] = { "title", "sub", "plays", "last", "time", "box", "cart", "label", "art", "rom", "romIcon", "icon", "achA", "achievements", "achB", "achievementsTotal", "achLabel", "achProgress", "fav", "index", "system", "systemName", "systemId", "artAspect", "video", "shot", "raState", "raEarned", "raTotal", "raPoints", "raPointsEarned", "raBadges" };
+	static constexpr const char* const gameFieldNames[] = { "title", "sub", "plays", "last", "time", "box", "cart", "label", "marquee", "art", "color", "tool", "genre", "year", "developer", "publisher", "players", "esrb", "rom", "romIcon", "icon", "achA", "achievements", "achB", "achievementsTotal", "achLabel", "achProgress", "fav", "index", "system", "systemName", "systemId", "artAspect", "video", "shot", "raState", "raEarned", "raTotal", "raPoints", "raPointsEarned", "raBadges" };
 	static int gameFieldIndex(const std::string& v)
 	{
 		static const std::unordered_map<std::string, int> ids = [] { std::unordered_map<std::string, int> m; for (int i = 0; i < (int)(sizeof gameFieldNames / sizeof gameFieldNames[0]); i++) m.emplace(gameFieldNames[i], i); return m; }();
@@ -155,6 +155,7 @@ namespace banana
 		std::vector<State> states;			// overrides while their condition holds (the last one wins)
 		std::vector<std::pair<std::string, Prop>> with;	// a component's parameters, set in its children's scope
 		std::map<std::string, double, std::less<>> smooth;	// property -> time constant (ms): the value eases towards its target
+		bool bounce = false;	// "ease": "bounce": smooth's numbers are durations, each move overshooting a little and settling (RndsUI's)
 		int serial = 0;
 		PropIndex idx;	// (props and the states' made once they're complete: index()
 		void index() { idx.build(props); for (auto& st : states) st.idx.build(st.props); }
@@ -188,7 +189,17 @@ namespace banana
 		double launchMs = 900, settleMs = 600, scrollMs = 70, fps = 30;
 		std::vector<std::pair<std::string, double>> cues;
 		bool wrap = false, debug = false;
+		// the theme's wrap
+		bool wraps() const { return wrap; }
 		int serials = 0;
+		bool scrollBounce = false;	// behavior.scrollEase "bounce": scrollMs the move's length, past the target and back (RndsUI's)
+		float scrollFrom = 0, scrollTo = 0; double scrollT0 = -1e9;
+		// behavior.zoom: { "steps": 3, "start": 1 }: the "zoom" hook 0..steps-1 (a grid's columns, the theme's), changed by
+		// the zoomIn / zoomOut buttons and kept per view (home, each system: Library's zoom.txt)
+		int zoomSteps = 0, zoomStart = 0;
+		double zoomedAt = -1e9;
+		mutable std::map<std::string, int> zoomSeen;
+		std::string tapKey;	// a tapped button the host handles (x, start, select): takeTapKey
 
 		// fonts by name: the theme's, then the built-in ones
 		std::map<std::string, std::string> fontFiles;
@@ -215,13 +226,26 @@ namespace banana
 		double lastFrame = 0;
 
 		// per element state: eased values and lists' first visible rows
-		struct Smoothed { double v = 0, target = 0; bool set = false; double at = 0; };
+		struct Smoothed { double v = 0, target = 0; bool set = false; double at = 0, from = 0, t0 = 0; };
 		std::map<std::string, Smoothed> smoothed;
 		bool smoothMoving = false;
 
 		// what a tap can hit (device px), from the last frame
 		struct Hit { int screen; float x0, y0, x1, y1; std::string source; int index; std::string action; };
 		std::vector<Hit> hits;
+
+		// the systems' and games' lists of the last frame (device px): what a finger can drag. A "line" is an item, or a
+		// grid's row; alongX / alongY: which ways it drags (a free list: either, as the theme places its items itself)
+		struct DragList
+		{
+			int screen = 0; float x0 = 0, y0 = 0, x1 = 0, y1 = 0, stepX = 1, stepY = 1, first = 0;
+			int cols = 1, visible = 1, lines = 0; bool alongX = false, alongY = false, edge = false, loop = false; std::string key;
+		};
+		std::vector<DragList> dragLists;
+		DragList drag;					// the one under the finger since it went down (key "": none)
+		bool dragging = false;			// the finger has moved far enough: the list follows it
+		bool dragX = false;				// ...across rather than up and down
+		float dragFrom = 0;				// where it stood then, in lines
 
 		// textures
 		struct TextTex { rnds::TexPtr tex; int padX = 0, padY = 0; float w = 0; uint64_t used = 0; };
@@ -408,6 +432,7 @@ namespace banana
 					}
 					continue;
 				}
+				if (k == "ease") { n->bounce = e.second->isStr() && e.second->s == "bounce"; continue; }
 				if (k == "smooth")
 				{
 					if (e.second->isObj()) for (auto& se : e.second->obj) n->smooth[se.first] = se.second->isNum() ? se.second->n : 150;
@@ -476,8 +501,14 @@ namespace banana
 				launchMs = b->num("launchMs", launchMs);
 				settleMs = b->num("settleMs", settleMs);
 				scrollMs = b->num("scrollMs", scrollMs);
+				if (const JVal* e = b->get("scrollEase")) scrollBounce = e->isStr() && e->s == "bounce";
 				fps = std::max(1.0, std::min(60.0, b->num("fps", fps)));
 				wrap = b->flag("wrap", wrap);
+				if (const JVal* z = b->get("zoom"))
+				{
+					zoomSteps = std::max(0, std::min(9, (int)(z->isNum() ? z->n : z->num("steps", 3))));
+					zoomStart = std::max(0, std::min(std::max(0, zoomSteps - 1), (int)(z->isObj() ? z->num("start", zoomSteps / 2) : zoomSteps / 2)));
+				}
 				extraHints = b->flag("extraHints", extraHints);
 				if (const JVal* c = b->get("cues")) for (auto& e : c->obj) if (e.second->isNum()) cues.emplace_back(e.first, e.second->n);
 				std::sort(cues.begin(), cues.end(), [](const std::pair<std::string, double>& a, const std::pair<std::string, double>& b) { return a.second < b.second; });
@@ -542,6 +573,54 @@ namespace banana
 		}
 		int count() const { return m->mView == rnds::UI::HOME ? (int)systems.size() : (int)games.size(); }
 		int cursor() const { return m->mView == rnds::UI::HOME ? m->mSys : m->mGame; }
+		// the zoom's view: "home", or the library's system
+		std::string zoomKey() const
+		{
+			if (m->mView == rnds::UI::HOME) return "home";
+			return m->mSys >= 0 && m->mSys < (int)systems.size() ? systems[m->mSys].id : std::string("library");
+		}
+		int zoomNow() const
+		{
+			if (zoomSteps <= 0) return 0;
+			std::string k = zoomKey();
+			auto it = zoomSeen.find(k);
+			if (it == zoomSeen.end())
+			{
+				Library* lib = dynamic_cast<Library*>(m->src);
+				int z = lib ? lib->zoom(k) : -1;
+				it = zoomSeen.emplace(k, z < 0 ? zoomStart : z).first;
+			}
+			return std::max(0, std::min(zoomSteps - 1, it->second));
+		}
+		// a theme's var as it is now (the row moves' "columns")
+		mutable bool inVarNum = false;	// (a var reading "page" while varNum works one out: no loop)
+		double varNum(const std::string& name, double def) const
+		{
+			if (inVarNum) return def;
+			struct Guard { bool& b; Guard(bool& v) : b(v) { b = true; } ~Guard() { b = false; } } g(inVarNum);
+			Scope root;
+			root.resolve = [this](const std::string& n, EV& out) { return hook(n, out); };
+			Scope vs;
+			vs.parent = &root;
+			for (auto& v : vars) vs.set(v.first, v.second.eval(vs));
+			EV o;
+			return vs.lookup(name, o) ? o.num() : def;
+		}
+		// a page of a "pages" grid: the theme's "columns" x "rows"
+		int perPage() const
+		{
+			return std::max(1, (int)std::lround(varNum("columns", 1))) * std::max(1, (int)std::lround(varNum("rows", 1)));
+		}
+		// a game's first letter, as the A-Z button groups them: A..Z, or "#" for a digit or anything else
+		static std::string initial(const std::string& t)
+		{
+			for (unsigned char ch : t)
+			{
+				if (isalpha(ch)) return std::string(1, (char)toupper(ch));
+				if (isdigit(ch)) return "#";
+			}
+			return "#";
+		}
 		std::string viewName() const { return m->mView == rnds::UI::HOME ? "home" : m->mView == rnds::UI::LIBRARY ? "library" : "launch"; }
 
 		bool sysField(const rnds::SysInfo& si, int index, const std::string& f, EV& out) const
@@ -557,6 +636,7 @@ namespace banana
 			else if (fId == SYSF("time")) out = EV(si.time);
 			else if (fId == SYSF("fav")) out = EV(si.fav ? 1.0 : 0.0);
 			else if (fId == SYSF("app")) out = EV(si.app ? 1.0 : 0.0);
+			else if (fId == SYSF("apps")) out = EV(si.apps ? 1.0 : 0.0);
 			else if (fId == SYSF("hasResume")) out = EV(si.hasResume ? 1.0 : 0.0);
 			else if (fId == SYSF("resumeTitle")) out = EV(si.resumeTitle);
 			else if (fId == SYSF("resumeEyebrow")) out = EV(si.resumeEyebrow);
@@ -638,7 +718,17 @@ namespace banana
 			else if (fId == GAMEF("box")) out = EV(g.box);
 			else if (fId == GAMEF("cart")) out = EV(g.cart);
 			else if (fId == GAMEF("label")) out = EV(g.label);
+			else if (fId == GAMEF("marquee")) out = EV(g.marquee);
 			else if (fId == GAMEF("art")) out = EV(!g.box.empty() ? g.box : !g.label.empty() ? g.label : g.cart);
+			else if (fId == GAMEF("color")) out = EV(hex(g.accent));
+			else if (fId == GAMEF("tool")) out = EV(g.tool ? 1.0 : 0.0);
+			// its details, "" when unknown (gamelist.xml)
+			else if (fId == GAMEF("genre")) out = EV(g.genre);
+			else if (fId == GAMEF("year")) out = EV(g.year);
+			else if (fId == GAMEF("developer")) out = EV(g.developer);
+			else if (fId == GAMEF("publisher")) out = EV(g.publisher);
+			else if (fId == GAMEF("players")) out = EV(g.players);
+			else if (fId == GAMEF("esrb")) out = EV(g.esrb);
 			else if (fId == GAMEF("artAspect")) out = EV(imageAspect(!g.box.empty() ? g.box : !g.label.empty() ? g.label : g.cart));
 			else if (fId == GAMEF("raState") || fId == GAMEF("raEarned") || fId == GAMEF("raTotal") || fId == GAMEF("raPoints") ||
 					 fId == GAMEF("raPointsEarned") || fId == GAMEF("raBadges"))
@@ -740,6 +830,17 @@ namespace banana
 			if (nId == HOOK("games.count") || nId == HOOK("gameCount")) { out = EV((double)games.size()); return true; }
 			if (nId == HOOK("launch.t")) { out = EV(launchAt < 0 ? 0.0 : now - launchAt); return true; }
 			if (nId == HOOK("launch.progress")) { out = EV(launchAt < 0 ? 0.0 : std::min(1.0, (now - launchAt) / std::max(1.0, launchMs))); return true; }
+			if (nId == HOOK("zoom")) { out = EV((double)zoomNow()); return true; }
+			if (nId == HOOK("zoom.steps")) { out = EV((double)zoomSteps); return true; }
+			if (nId == HOOK("zoomed")) { out = EV(now - zoomedAt); return true; }
+			// a "pages" grid's page (the theme's "columns" x "rows" a page) and how many there are
+			if (nId == HOOK("page") || nId == HOOK("pages"))
+			{
+				int per = perPage();
+				out = EV(nId == HOOK("page") ? (double)(std::max(0, cursor()) / per) : (double)std::max(1, (count() + per - 1) / per));
+				return true;
+			}
+			if (nId == HOOK("letter")) { out = EV(m->mView != rnds::UI::HOME && m->mGame < (int)games.size() ? initial(games[m->mGame].title) : std::string()); return true; }
 			if (nId == HOOK("empty")) { out = EV(m->mView != rnds::UI::HOME && games.empty() ? 1.0 : 0.0); return true; }
 			if (nId == HOOK("empty.title")) { out = EV(m->src->emptyTitle()); return true; }
 			if (nId == HOOK("empty.hint")) { out = EV(m->src->emptyHint()); return true; }
@@ -815,6 +916,18 @@ namespace banana
 			if (sm == c.n->smooth.end() || sm->second <= 0) return target;
 			Smoothed& st = smoothed[*c.key + "." + std::string(k.name)];
 			if (!st.set) { st.set = true; st.v = target; st.target = target; st.at = now; return target; }
+			if (c.n->bounce)
+			{
+				// a timed move from where it is, on Banana's own themes' curve (cubic-bezier(0.2, 1.4, 0.32, 1)): past
+				// the target a little, then back
+				if (target != st.target) { st.from = st.v; st.target = target; st.t0 = now; }
+				st.at = now;
+				double p = (now - st.t0) / sm->second;
+				if (p >= 1) { st.v = target; return target; }
+				st.v = st.from + (target - st.from) * rnds::cubicBezier(0.2f, 1.4f, 0.32f, 1, (float)p);
+				smoothMoving = true;
+				return st.v;
+			}
 			st.target = target;
 			double dt = std::max(0.0, now - st.at);
 			st.at = now;
@@ -1530,6 +1643,11 @@ namespace banana
 			float itemW = (float)num(c, K("itemW"), dirn == "column" ? w : 100), itemH = (float)num(c, K("itemH"), dirn == "row" ? h : 40);
 			float gap = (float)num(c, K("gap"), 0);
 			int cols = intIn(num(c, K("columns"), 1), 1, 1024);
+			// "pages": a grid of "rows" x "columns" a page, the pages side by side ("pageW" apart: the list's width),
+			// the one with the selection in view, sliding to the next as it changes
+			const bool paged = dirn == "pages";
+			int per = paged ? cols * intIn(num(c, K("rows"), 1), 1, 1024) : 1;
+			float pageW = paged ? (float)num(c, K("pageW"), w) : 0;
 			float stepX = (float)num(c, K("stepX"), itemW + gap), stepY = (float)num(c, K("stepY"), itemH + gap);
 			std::string mode = str(c, K("scrollMode"), "center");
 			bool loop = flag(c, K("loop")) && n > 0;
@@ -1539,8 +1657,8 @@ namespace banana
 			// the scroll along the list (items, or rows of a grid): "center" keeps the selection in the middle,
 			// "edge" scrolls only when it would leave the box, "none" doesn't
 			float along = dirn == "row" ? w : h, step = dirn == "row" ? stepX : stepY;
-			int lineOfCur = std::max(0, cur) / (dirn == "grid" ? cols : 1);
-			float posLine = dirn == "grid" ? pos0 / cols : pos0;
+			int lineOfCur = std::max(0, cur) / (dirn == "grid" || dirn == "pages" ? cols : 1);
+			float posLine = dirn == "grid" || dirn == "pages" ? pos0 / cols : pos0;
 			int visible = intIn(std::floor((along + gap) / std::max(1.0f, step)), 1, 1 << 20);
 			float first = 0;
 			if (mode == "center") first = posLine - (along - (step - gap)) / 2 / std::max(1.0f, step);
@@ -1548,8 +1666,12 @@ namespace banana
 			{
 				Smoothed& st = smoothed[key + ".first"];
 				double target = st.set ? st.target : std::max(0, lineOfCur - visible + 1);
-				if (lineOfCur < target) target = lineOfCur;
-				if (lineOfCur > target + visible - 1) target = lineOfCur - visible + 1;
+				// (not while a finger holds this list: it may be away from the selection until it lets go)
+				if (!(dragging && drag.key == key + ".first"))
+				{
+					if (lineOfCur < target) target = lineOfCur;
+					if (lineOfCur > target + visible - 1) target = lineOfCur - visible + 1;
+				}
 				double dt = st.set ? std::max(0.0, now - st.at) : 0;
 				if (!st.set) { st.set = true; st.v = target; }
 				st.target = target;
@@ -1558,10 +1680,26 @@ namespace banana
 				if (std::fabs(st.v - st.target) < 0.002) st.v = st.target; else smoothMoving = true;
 				first = (float)st.v;
 			}
-			int lines = dirn == "grid" ? (n + cols - 1) / cols : n;
-			// the items in view (and one more each side); a free list draws those within "range" of the cursor
+			int lines = dirn == "grid" || dirn == "pages" ? (n + cols - 1) / cols : n;
+			bool freeList = dirn == "free";
+			if (active && (mode == "center" || (mode == "edge" && !loop)) && (mode == "edge" && !freeList ? lines > visible : lines > 1))
+			{
+				DragList dl;
+				dl.screen = f.screen; dl.x0 = f.x * s0; dl.y0 = f.y * s0; dl.x1 = (f.x + w * f.k) * s0; dl.y1 = (f.y + h * f.k) * s0;
+				dl.stepX = std::max(1.0f, (freeList ? itemW : stepX) * f.k * s0);
+				dl.stepY = std::max(1.0f, (freeList ? itemH : stepY) * f.k * s0);
+				dl.edge = mode == "edge" && !freeList;
+				dl.loop = loop;
+				dl.first = dl.edge ? first : posLine;
+				dl.cols = dirn == "grid" || dirn == "pages" ? cols : 1; dl.visible = visible; dl.lines = lines;
+				dl.alongX = freeList || dirn == "row";
+				dl.alongY = freeList || dirn != "row";
+				dl.key = key + ".first";
+				dragLists.push_back(dl);
+			}
+			// the items in view (and one more each side); a free list draws those within "range" of the scroll position
 			int lo = 0, hi = n - 1;
-			if (dirn == "free") { int r = intIn(num(c, K("range"), 8), 0, 4096); int cc = std::max(0, cur); lo = cc - r; hi = cc + r; if (!loop) { lo = std::max(0, lo); hi = std::min(n - 1, hi); } }
+			if (dirn == "free") { int r = intIn(num(c, K("range"), 8), 0, 4096); int cc = (int)std::lround(pos0); lo = cc - r; hi = cc + r; if (!loop) { lo = std::max(0, lo); hi = std::min(n - 1, hi); } }
 			else
 			{
 				int l0 = intIn(std::floor(first), -(1 << 20), 1 << 20) - 1, l1 = intIn(std::ceil(first + along / std::max(1.0f, step)), -(1 << 20), 1 << 20) + 1;
@@ -1569,6 +1707,21 @@ namespace banana
 				lo = dirn == "grid" ? l0 * cols : l0;
 				hi = dirn == "grid" ? l1 * cols + cols - 1 : l1;
 				if (!loop) hi = std::min(n - 1, hi);
+			}
+			float pv = 0;	// (pages: the eased page in view)
+			if (paged)
+			{
+				Smoothed& st = smoothed[key + ".page"];
+				double target = std::max(0, cur) / per;
+				double dt = st.set ? std::max(0.0, now - st.at) : 0;
+				if (!st.set) { st.set = true; st.v = target; }
+				st.target = target;
+				st.at = now;
+				st.v += (st.target - st.v) * (1 - std::exp(-dt / std::max(1.0, scrollMs)));
+				if (std::fabs(st.v - st.target) < 0.002) st.v = st.target; else smoothMoving = true;
+				pv = (float)st.v;
+				lo = std::max(0, (int)std::floor(pv) * per);
+				hi = std::min(n - 1, ((int)std::ceil(pv) + 1) * per - 1);
 			}
 			if (n == 0) return;
 			hi = std::min(hi, lo + 8192);	// (a looping list has no end of its own: at most this many are drawn)
@@ -1630,6 +1783,7 @@ namespace banana
 				if (dirn == "row") ix = (v - first) * stepX;
 				else if (dirn == "column") iy = (v - first) * stepY;
 				else if (dirn == "grid") { int row = (int)std::floor((float)v / cols); ix = (v - row * cols) * stepX; iy = (row - first) * stepY; }
+				else if (paged) { int pg = v / per, k = v % per; ix = (pg - pv) * pageW + (k % cols) * stepX; iy = (float)(k / cols) * stepY; }
 				if (dirn == "row" && mode == "none") ix = v * stepX;
 				if (dirn == "column" && mode == "none") iy = v * stepY;
 				if (!flowAt.empty()) { if (dirn == "row") ix = flowAt[i]; else iy = flowAt[i]; }
@@ -1679,6 +1833,7 @@ namespace banana
 		void render()
 		{
 			hits.clear();
+			dragLists.clear();
 			raWorking = false;
 			usedTime = false;
 			smoothMoving = false;
@@ -2087,28 +2242,48 @@ namespace banana
 	bool LayoutMenu::press(Button b)
 	{
 		if (d->launchAt >= 0) return false;
+		touchCancel();
 		std::string v = mView == rnds::UI::HOME ? "home" : "library";
 		auto& map = d->input[v];
 		auto it = map.find(buttonName(b));
 		// (the tabs home: L and R are the system tabs, whatever the theme's library keys say)
 		const bool tabKey = d->tabs && mView == rnds::UI::LIBRARY && (b == rnds::UI::L || b == rnds::UI::R);
 		if (it == map.end() && !tabKey) return false;
-		std::string act = tabKey ? (b == rnds::UI::R ? "nextSystem" : "prevSystem") : it->second, arg;
+		std::string act = tabKey ? (b == rnds::UI::R ? "nextSystem" : "prevSystem") : it->second;
+		return runAction(act);
+	}
+
+	// L2 and R2 (the host's: L and R when the theme doesn't map them)
+	bool LayoutMenu::pressNamed(const std::string& name, bool* used)
+	{
+		*used = false;
+		auto& map = d->input[mView == rnds::UI::HOME ? "home" : "library"];
+		auto it = map.find(name);
+		if (it == map.end()) return false;
+		*used = d->launchAt < 0 && runAction(it->second);	// ("none" does nothing: runAction's)
+		return true;
+	}
+
+	// one of input's actions ("next", "prev:10", "zoomIn"...): a button's, or a tap's "do:<action>"
+	bool LayoutMenu::runAction(const std::string& action)
+	{
+		if (d->launchAt >= 0) return false;
+		std::string act = action, arg;
 		size_t colon = act.find(':');
 		if (colon != std::string::npos) { arg = act.substr(colon + 1); act = act.substr(0, colon); }
 		int n = d->count(), c = d->cursor();
 		auto move = [&](int to)
 		{
 			if (n == 0) return false;
-			if (d->wrap) to = ((to % n) + n) % n;
+			if (d->wraps()) to = ((to % n) + n) % n;
 			else to = std::min(std::max(0, to), n - 1);
 			if (to == c) return false;
 			d->moveDir = to > c ? 1 : -1;
-			if (d->wrap && std::abs(to - c) > n / 2) d->moveDir = -d->moveDir;
+			if (d->wraps() && std::abs(to - c) > n / 2) d->moveDir = -d->moveDir;
 			if (mView == rnds::UI::HOME) { mSys = to; src->selectSystem(to); }
 			else { mGame = to; src->selectGame(to); }
 			// (a wrap's jump: the eased scroll goes the short way, as if it came from beside)
-			if (d->wrap && std::abs(to - c) > n / 2) d->scroll += to > c ? n : -n;
+			if (d->wraps() && std::abs(to - c) > n / 2) d->scroll += to > c ? n : -n;
 			d->movedAt = d->now;
 			return true;
 		};
@@ -2126,6 +2301,59 @@ namespace banana
 		if (act == "next") return move(c + k);
 		if (act == "first") return move(0);
 		if (act == "last") return move(n - 1);
+		// a grid's rows: as many as the theme's "columns" var (its zoom's); the last row's short end still reached
+		if (act == "prevRow" || act == "nextRow")
+		{
+			int cols = std::max(1, (int)std::lround(d->varNum("columns", 1)));
+			int to = c + (act == "nextRow" ? cols : -cols);
+			if (to >= n) to = c / cols < (n - 1) / cols ? n - 1 : (d->wraps() ? to : c);
+			if (to < 0 && !d->wraps()) return false;
+			return move(to);
+		}
+		// a "pages" grid: left and right go on to the page beside at a row's end, up and down stay on the page, a
+		// swipe turns the page (the same place on it, or its last)
+		if (act == "gridLeft" || act == "gridRight" || act == "gridUp" || act == "gridDown" || act == "nextPage" || act == "prevPage")
+		{
+			if (n == 0) return false;
+			int cols = std::max(1, (int)std::lround(d->varNum("columns", 1))), per = d->perPage();
+			int pg = c / per, kk = c % per, col = kk % cols, row = kk / cols, pages = (n + per - 1) / per;
+			int to = c;
+			if (act == "gridRight") to = col < cols - 1 && c + 1 < n ? c + 1 : pg + 1 < pages ? std::min(n - 1, (pg + 1) * per + row * cols) : c;
+			else if (act == "gridLeft") to = col > 0 ? c - 1 : pg > 0 ? (pg - 1) * per + row * cols + cols - 1 : c;
+			else if (act == "gridUp") to = row > 0 ? c - cols : c;
+			else if (act == "gridDown") to = (row + 1) * cols < per && pg * per + (row + 1) * cols < n ? std::min(n - 1, c + cols) : c;
+			else if (act == "nextPage") to = pg + 1 < pages ? std::min(n - 1, (pg + 1) * per + kk) : c;
+			else to = pg > 0 ? (pg - 1) * per + kk : c;
+			return move(to);
+		}
+		if (act == "zoomIn" || act == "zoomOut")
+		{
+			if (d->zoomSteps <= 0) return false;
+			int z = d->zoomNow(), to = std::max(0, std::min(d->zoomSteps - 1, z + (act == "zoomIn" ? 1 : -1)));
+			if (to == z) return false;
+			std::string key = d->zoomKey();
+			d->zoomSeen[key] = to;
+			if (Library* lib = dynamic_cast<Library*>(src)) lib->setZoom(key, to);
+			d->zoomedAt = d->now;
+			return true;
+		}
+		// the A-Z button: the first game of the next (or the previous) letter, round to the start
+		if ((act == "nextLetter" || act == "prevLetter") && mView != rnds::UI::HOME && n > 1)
+		{
+			const std::string here = Impl::initial(d->games[c].title);
+			if (act == "nextLetter")
+			{
+				for (int i = c + 1; i < n; i++) if (Impl::initial(d->games[i].title) != here) return move(i);
+				return move(0);
+			}
+			int i = c;
+			while (i > 0 && Impl::initial(d->games[i - 1].title) == here) i--;	// (the start of this letter, then the one before's)
+			if (i != c) return move(i);
+			if (i == 0) return false;
+			std::string before = Impl::initial(d->games[i - 1].title);
+			while (i > 0 && Impl::initial(d->games[i - 1].title) == before) i--;
+			return move(i);
+		}
 		if (mView == rnds::UI::HOME)
 		{
 			if (n == 0) return false;
@@ -2186,13 +2414,33 @@ namespace banana
 		return false;
 	}
 
+	void LayoutMenu::touchCancel() { mDown = false; d->dragging = false; }
+
 	bool LayoutMenu::touch(int screen, float x, float y, bool down)
 	{
 		if (d->launchAt >= 0) return false;
-		if (down) { mDown = true; downX = x; downY = y; downScreen = screen; return false; }
+		if (down)
+		{
+			mDown = true; downX = x; downY = y; downScreen = screen;
+			d->dragging = false;
+			d->drag = Impl::DragList();
+			for (auto& l : d->dragLists)	// (the last drawn is on top)
+				if (l.screen == screen && x >= l.x0 && x < l.x1 && y >= l.y0 && y < l.y1) d->drag = l;
+			return false;
+		}
 		if (!mDown) return false;
 		mDown = false;
-		if (screen != downScreen || std::fabs(x - downX) > 24 * d->s || std::fabs(y - downY) > 24 * d->s) return false;
+		if (d->dragging) return endDrag();
+		// a swipe across the bottom screen (not on a list the finger drags): the theme's own action for it ("input":
+		// { "library": { "swipeLeft": "nextPage" } }); nothing in a theme that names none
+		float dx = x - downX, dy = y - downY;
+		if (screen == 1 && downScreen == 1 && x >= 0 && std::fabs(dx) > 56 * d->s && std::fabs(dx) > std::fabs(dy) * 1.2f)
+		{
+			auto& map = d->input[mView == rnds::UI::HOME ? "home" : "library"];
+			auto sw = map.find(dx < 0 ? "swipeLeft" : "swipeRight");
+			if (sw != map.end()) return runAction(sw->second);
+		}
+		if (screen != downScreen || std::fabs(dx) > 24 * d->s || std::fabs(dy) > 24 * d->s) return false;
 		// the topmost thing under the finger: the last drawn
 		for (auto it = d->hits.rbegin(); it != d->hits.rend(); ++it)
 		{
@@ -2206,6 +2454,9 @@ namespace banana
 				for (auto& ch : a) ch = (char)tolower((unsigned char)ch);
 				static const std::map<std::string, Button> btn = { { "a", rnds::UI::A }, { "b", rnds::UI::B }, { "x", rnds::UI::X }, { "y", rnds::UI::Y },
 					{ "l", rnds::UI::L }, { "r", rnds::UI::R }, { "left", rnds::UI::LEFT }, { "right", rnds::UI::RIGHT }, { "up", rnds::UI::UP }, { "down", rnds::UI::DOWN } };
+				// X (a game's page), START (Settings) and SELECT (Search) are the host's: it takes them (takeTapKey)
+				if (a == "x" || a == "start" || a == "select") { d->tapKey = a; return true; }
+				if (act.compare(0, 3, "do:") == 0) return runAction(act.substr(3));
 				auto b = btn.find(a);
 				if (b != btn.end()) return press(b->second);
 				continue;
@@ -2223,7 +2474,67 @@ namespace banana
 		return false;
 	}
 
-	bool LayoutMenu::touchMove(int, float, float) { return false; }
+	bool LayoutMenu::touchMove(int screen, float x, float y)
+	{
+		if (!mDown || d->launchAt >= 0 || screen != downScreen || d->drag.key.empty()) return false;
+		const Impl::DragList& l = d->drag;
+		if (!d->dragging)
+		{
+			// further than a tap may wander, the way this list goes
+			float ax = std::fabs(x - downX), ay = std::fabs(y - downY);
+			bool across = ax > ay;
+			if (std::max(ax, ay) <= 24 * d->s || !(across ? l.alongX : l.alongY)) return false;
+			d->dragging = true;
+			d->dragX = across;
+			d->dragFrom = l.first;
+			downX = x; downY = y;	// (no jump by the distance it took to tell)
+		}
+		float at = d->dragFrom - (d->dragX ? (x - downX) / l.stepX : (y - downY) / l.stepY);
+		if (!l.loop) at = std::min(std::max(0.0f, at), (float)std::max(0, l.edge ? l.lines - l.visible : l.lines - 1));
+		if (l.edge)
+		{
+			auto& st = d->smoothed[l.key];
+			st.v = st.target = at;
+			st.set = true;
+			st.at = d->now;
+		}
+		else d->scroll = at * l.cols;
+		return true;
+	}
+
+	// the finger let go: the list settles on a whole line, and the selection comes with it
+	bool LayoutMenu::endDrag()
+	{
+		const Impl::DragList& l = d->drag;
+		d->dragging = false;
+		int n = d->count(), c = d->cursor();
+		if (n == 0) return true;
+		int line = c / l.cols, col = c % l.cols;
+		if (l.edge)
+		{
+			auto& st = d->smoothed[l.key];
+			int top = (int)std::lround(st.v);
+			st.target = top;
+			line = std::min(std::max(line, top), top + l.visible - 1);	// the nearest line in view
+		}
+		else line = (int)std::lround(d->scroll / l.cols);
+		int to = line * l.cols + col;
+		if (l.loop)
+		{
+			int in = ((to % n) + n) % n;
+			d->scroll -= (float)(to - in);	// (the same place on the loop, so it settles the short way)
+			to = in;
+		}
+		else to = std::min(std::max(0, to), n - 1);
+		if (to != c)
+		{
+			if (mView == rnds::UI::HOME) { mSys = to; src->selectSystem(to); }
+			else { mGame = to; src->selectGame(to); }
+			d->moveDir = to > c ? 1 : -1;
+		}
+		d->movedAt = d->now;
+		return true;
+	}
 
 	void LayoutMenu::update(double t)
 	{
@@ -2247,9 +2558,19 @@ namespace banana
 			d->monthDay = ok ? lt.tm_mday : 0;
 		}
 		float to = (float)d->cursor();
-		float k = 1 - (float)std::exp(-dt / std::max(1.0, d->scrollMs));
-		d->scroll += (to - d->scroll) * k;
-		if (std::fabs(to - d->scroll) < 0.002f) d->scroll = to;
+		if (d->dragging && !d->drag.edge) {}	// (a finger dragging the list: it follows the finger)
+		else if (d->scrollBounce)
+		{
+			if (to != d->scrollTo) { d->scrollFrom = d->scroll; d->scrollTo = to; d->scrollT0 = t; }
+			double p = (t - d->scrollT0) / std::max(1.0, d->scrollMs);
+			d->scroll = p >= 1 ? to : d->scrollFrom + (to - d->scrollFrom) * rnds::cubicBezier(0.2f, 1.4f, 0.32f, 1, (float)p);
+		}
+		else
+		{
+			float k = 1 - (float)std::exp(-dt / std::max(1.0, d->scrollMs));
+			d->scroll += (to - d->scroll) * k;
+			if (std::fabs(to - d->scroll) < 0.002f) d->scroll = to;
+		}
 		if (d->launchAt >= 0)
 		{
 			while (d->cuesDone < d->cues.size() && t - d->launchAt >= d->cues[d->cuesDone].second) src->cue(d->cues[d->cuesDone++].first);
@@ -2272,10 +2593,22 @@ namespace banana
 	}
 	bool LayoutMenu::renderChrome(const std::string& name, int screen) { return d->renderChrome(name, screen); }
 
+	// (a layout theme's status bar is its own, 36 px high in most: the pill in its middle, unless the theme's
+	// "timeLeft" puts it elsewhere, as Plaza's does, beside its clock)
+	void LayoutMenu::timeLeftAt(float& x, float& y, float& room) const
+	{
+		x = 320; y = 18; room = 640;
+		const JVal* t = d->doc ? d->doc->get("timeLeft") : nullptr;
+		if (t) { x = (float)t->num("x", x); y = (float)t->num("y", y); }
+	}
+
+	std::string LayoutMenu::takeTapKey() { std::string k; k.swap(d->tapKey); return k; }
+
 	bool LayoutMenu::animating() const
 	{
 		return std::fabs(d->scroll - (float)d->cursor()) > 0.002f || d->launchAt >= 0 || d->smoothMoving ||
-			d->now - std::max(d->movedAt, d->enteredAt) < d->settleMs;
+			(d->scrollBounce && d->now - d->scrollT0 < d->scrollMs) ||
+			d->now - std::max(std::max(d->movedAt, d->enteredAt), d->zoomedAt) < d->settleMs;
 	}
 
 	int LayoutMenu::nextWake() const

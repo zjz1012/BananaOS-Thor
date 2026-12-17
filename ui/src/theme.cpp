@@ -272,6 +272,9 @@ namespace banana
 		if (path.empty()) return false;
 		std::map<std::string, std::string> kv;
 		if (!readTheme(path, kv, nullptr)) return false;
+		// (a theme that lists accents to pick from - BananaLinux's own themes: "accents": { "green": "#30d158", ... }):
+		// the Accent colour row offers them, as it does there
+		for (auto& e : kv) if (e.first.compare(0, 8, "accents.") == 0) return false;
 		uint32_t c;
 		return parseColor(kv["accent"], c) || parseColor(kv["accent.base"], c) || !kv["accent"].empty();
 	}
@@ -287,8 +290,8 @@ namespace banana
 
 	std::vector<ThemeAccent> themeAccents(const std::string& value)
 	{
-		static const char* const V[] = { "yellow", "blue", "red", "green", "purple", "pink" };
-		static const char* const N[] = { "Yellow", "Blue", "Red", "Green", "Purple", "Pink" };
+		static const char* const V[] = { "yellow", "orange", "blue", "red", "green", "purple", "pink" };
+		static const char* const N[] = { "Yellow", "Orange", "Blue", "Red", "Green", "Purple", "Pink" };
 		std::vector<ThemeAccent> r;
 		std::string path = themePath(value);
 		JPtr j = path.empty() ? nullptr : readThemeDoc(path);
@@ -300,13 +303,14 @@ namespace banana
 			t.value = v;
 			rnds::Accent a;
 			uint32_t c;
-			for (int k = 0; k < 6; k++) if (v == V[k]) { t.name = N[k]; rnds::accentNamed(v, a); t.color = a.base; }
+			for (int k = 0; k < 7; k++) if (v == V[k]) { t.name = N[k]; rnds::accentNamed(v, a); t.color = a.base; }
 			if (o && o->isObj())
 			{
 				t.name = o->str("name", t.name);
 				if (parseColor(o->str("color"), c)) t.color = c & 0xffffff;
 				else if (v == "theme") return;	// (its own needs a colour)
 			}
+			else if (o && o->isStr() && parseColor(o->s, c)) t.color = c & 0xffffff;	// (BananaLinux's: "green": "#30d158")
 			else if (v == "theme") return;
 			if (t.name.empty()) t.name = "Theme";
 			r.push_back(t);
@@ -329,10 +333,13 @@ namespace banana
 		return readTheme(path, kv, nullptr) && parseColor(kv["accents.own.color"], c) ? "theme" : "";
 	}
 
+	GlassLook glassLook;
+
 	std::string applyTheme(const std::string& value, const std::string& accentName, std::string* why)
 	{
 		rnds::themeColors.clear();
 		rnds::themeFiles = rnds::ThemeFiles();
+		glassLook = GlassLook();
 		rnds::setAccent(accentName);
 		rnds::accentInk = 0;
 		std::string path = themePath(value);
@@ -373,6 +380,9 @@ namespace banana
 			if (parseColor(kv["accents." + k + ".color"], c)) rnds::setAccent(accentOf(c));
 			if (parseColor(kv["accents." + k + ".ink"], c)) rnds::accentInk = 0xff000000u | (c & 0xffffff);
 		}
+		// the accent picked in Settings, in the theme's own shade of it ("accents": { "green": "#30d158" }, BananaLinux's
+		// themes); one it has none of: the above
+		if (accentName != "theme" && !accentName.empty() && parseColor(kv["accents." + accentName], c)) rnds::setAccent(accentOf(c));
 		// the palette's colours by name
 		for (auto& e : kv)
 			if (e.first.compare(0, 7, "colors.") == 0 && parseColor(e.second, c)) rnds::themeColors[e.first.substr(7)] = c;
@@ -384,6 +394,7 @@ namespace banana
 		f.wallTop = themeImage(dir, kv["background.top"]);
 		f.wallBottom = themeImage(dir, kv["background.bottom"]);
 		f.dither = kv["background.dither"] != "false";
+		f.switches = kv["switches"] == "true";
 		f.accentLogo = kv["accentLogo"] != "false";
 		f.panels = kv["panels"] == "flat" || kv["panels"] == "material" ? kv["panels"] : "";
 		// Settings' own look (its "settings" member)
@@ -427,6 +438,19 @@ namespace banana
 			f.bodyFont = bf.compare(0, 5, "inter") == 0 && bf.find('.') == std::string::npos ? "builtin:" + bf : themeFile(dir, bf);
 		}
 		f.transitions = kv["transitions"] == "fade" ? "fade" : "";
+		// Settings in glass: only over a picture (the glass is the picture blurred)
+		if (!kv["settings.glass"].empty() && (!f.wallTop.empty() || !f.wallBottom.empty()))
+		{
+			glassLook.blur = std::max(0.0f, std::min(40.0f, (float)atof(kv["settings.glass"].c_str())));
+			uint32_t gc;
+			if (parseColor(kv["settings.pane"], gc)) glassLook.pane = gc;
+			if (parseColor(kv["settings.edge"], gc)) glassLook.edge = gc;
+			if (!kv["settings.round"].empty()) glassLook.round = std::max(0.5f, std::min(3.0f, (float)atof(kv["settings.round"].c_str())));
+			if (parseColor(kv["settings.shadow"], gc)) glassLook.shadow = gc;
+			glassLook.pills = kv["settings.pills"] == "true";
+			glassLook.frostTop = themeImage(dir, kv["settings.frost.top"]);
+			glassLook.frostBottom = themeImage(dir, kv["settings.frost.bottom"]);
+		}
 		for (auto& e : kv)
 		{
 			if (e.first.compare(0, 6, "icons.") == 0) { std::string p = themeImage(dir, e.second); if (!p.empty()) f.icons[e.first.substr(6)] = p; }

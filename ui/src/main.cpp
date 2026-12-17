@@ -43,6 +43,7 @@
 #include "layout.h"
 #include "ra_browse.h"
 #include "nas.h"
+#include "save_norm.h"
 #ifdef __ANDROID__
 #include "android_host.h"	// (the launcher app around the core: android/launcher)
 #endif
@@ -1265,6 +1266,15 @@ static int runHeadless(const Options& o, Host& lib, const std::string& variant, 
 			static const std::map<std::string, Key> keys = { { "left", Key::LEFT }, { "right", Key::RIGHT }, { "up", Key::UP }, { "down", Key::DOWN },
 				{ "a", Key::A }, { "b", Key::B }, { "x", Key::X }, { "y", Key::Y }, { "l", Key::L }, { "r", Key::R }, { "start", Key::START }, { "select", Key::SELECT } };
 			rnds::UI::Button btn;
+			// L2 and R2: the theme's own when it maps them, else L and R
+			bool namedUsed = false;
+			if ((b == "l2" || b == "r2") && !settings.isOpen() && ui.pressNamed(b, &namedUsed))
+			{
+				recordView(ui, lib);
+				logf("press %s: %s, view %d sys %d game %d", b.c_str(), namedUsed ? "used" : "unused", (int)ui.view(), ui.systemIndex(), ui.gameIndex());
+				continue;
+			}
+			if (b == "l2" || b == "r2") b.resize(1);
 			auto it = keys.find(b);
 			if (it == keys.end()) { logf("unknown button %s", b.c_str()); return 2; }
 			if (low.hide(now)) logf("press %s: notice hidden", b.c_str());
@@ -1450,6 +1460,10 @@ static int runHeadless(const Options& o, Host& lib, const std::string& variant, 
 			{
 				ui.touch(scr, x * k, y * k, true);
 				logf("touch %.0f %.0f: %s", x, y, ui.touch(scr, x * k, y * k, false) ? "used" : "unused");
+				std::string tk = ui.takeTapKey();
+				if (!tk.empty()) logf("touch: key %s", tk.c_str());
+				if (tk == "select") settings.openSearch(lib.searchQuery());
+				else if (tk == "start") settings.open();
 			}
 		}
 		else if (op == "gamepanel")
@@ -3020,7 +3034,8 @@ int main(int argc, char** argv)
 		dirty = true;
 		logf("screensaver: off (%s)", why);
 	};
-	auto handle = [&](const InputEvent& ev)
+	std::function<void(const InputEvent&)> handle;
+	handle = [&](const InputEvent& ev)
 	{
 		// the screensaver: a press or touch wakes the menu and goes no further (nor does its release)
 		if (!home.on)
@@ -3129,9 +3144,25 @@ int main(int argc, char** argv)
 			dirty = true;
 			return;
 		}
-		if (ev.type == InputEvent::TOUCH_DOWN) { std::lock_guard<std::mutex> l(worker.uiLock); dirty |= ui->touch(ev.screen, ev.x, ev.y, true); return; }
-		if (ev.type == InputEvent::TOUCH_MOVE) { std::lock_guard<std::mutex> l(worker.uiLock); dirty |= ui->touchMove(ev.screen, ev.x, ev.y); return; }
-		if (ev.type == InputEvent::TOUCH_UP) { std::lock_guard<std::mutex> l(worker.uiLock); dirty |= ui->touch(ev.screen, ev.x, ev.y, false); return; }
+		if (ev.type == InputEvent::TOUCH_DOWN || ev.type == InputEvent::TOUCH_MOVE || ev.type == InputEvent::TOUCH_UP)
+		{
+			std::string k;
+			{
+				std::lock_guard<std::mutex> l(worker.uiLock);
+				if (ev.type == InputEvent::TOUCH_MOVE) dirty |= ui->touchMove(ev.screen, ev.x, ev.y);
+				else dirty |= ui->touch(ev.screen, ev.x, ev.y, ev.type == InputEvent::TOUCH_DOWN);
+				if (ev.type == InputEvent::TOUCH_UP) k = ui->takeTapKey();
+			}
+			// a layout theme's X, START or SELECT button tapped on screen: as if pressed
+			Key key = k == "x" ? Key::X : k == "start" ? Key::START : k == "select" ? Key::SELECT : Key::NONE;
+			if (key != Key::NONE)
+			{
+				InputEvent p;
+				p.type = InputEvent::PRESS; p.key = key; p.code = 0; p.t = ev.t;
+				handle(p);
+			}
+			return;
+		}
 		if (ev.type == InputEvent::RELEASE) { if (rep.key == ev.key) rep.key = Key::NONE; return; }
 		if (ev.type == InputEvent::PRESS && (ev.key == Key::A || ev.key == Key::X))
 		{
@@ -3149,6 +3180,19 @@ int main(int argc, char** argv)
 					dirty = true;
 					return;
 				}
+			}
+		}
+		// L2 and R2: a theme's own when it maps them ("l2", "r2": Plaza turns the page); otherwise L and R
+		if (ev.type == InputEvent::PRESS && (ev.code == BTN_TL2 || ev.code == BTN_TR2))
+		{
+			std::lock_guard<std::mutex> l(worker.uiLock);
+			ui->update(nowMs());
+			bool used = false;
+			if (ui->pressNamed(ev.code == BTN_TL2 ? "l2" : "r2", &used))
+			{
+				rep.key = Key::NONE;
+				if (used) { dirty = true; sound.play("scroll"); }
+				return;
 			}
 		}
 		rnds::UI::Button b;
@@ -3657,7 +3701,15 @@ int main(int argc, char** argv)
 		{
 			const std::string gp = settingsView.gamePerf(rom.substr(rom.rfind('/') + 1));
 			std::string page;
-			if (!android::runGame(sd, rom, settings["core." + sd.id], !gp.empty() ? gp : sd.perf, page)) { dirty = true; return; }
+			if (!android::runGame(sd, rom, settings["core." + sd.id], !gp.empty() ? gp : sd.perf, page))
+			{
+				// (the launch view must not be left up when the emulator didn't start: the toast says why, the menu
+				// goes back to the library it was launched from)
+				std::lock_guard<std::mutex> l(worker.uiLock);
+				if (ui->view() == rnds::UI::LAUNCH) ui->setLibrary(ui->systemIndex(), ui->gameIndex());
+				dirty = true;
+				return;
+			}
 			if (!page.empty())
 			{
 				std::lock_guard<std::mutex> l(worker.uiLock);
@@ -4105,8 +4157,9 @@ int main(int argc, char** argv)
 		}
 		gameEnded = nowMs();
 		// Settings > Network > Home server > Auto sync: the saves to the server now the game has let go of them
-		// (banana-sync reads the setting too, and does nothing unpaired or while another sync runs)
-		if (settings["homesync_auto"] == "quit" || settings["homesync_auto"] == "both")
+		// (banana-sync reads the setting too, and does nothing unpaired or while another sync runs; a feature that is
+		// off in Settings > System > Features, plugin.homesync = off, syncs nothing by itself)
+		if ((settings["homesync_auto"] == "quit" || settings["homesync_auto"] == "both") && settings["plugin.homesync"] != "off")
 		{
 			const char* tool = getenv("BANANA_SYNC") ? getenv("BANANA_SYNC") : "/usr/bin/banana-sync";
 			if (access(tool, X_OK) == 0)
@@ -4189,6 +4242,13 @@ int main(int argc, char** argv)
 				std::lock_guard<std::mutex> l(worker.uiLock);
 				const int at = findGame(lib, playing.shelf, backRom);
 				if (at >= 0) { lib.recordPlay(at, backSecs); ui->dataChanged(); dirty = true; }
+				// Android: the game is another app, so nothing ends the "Starting..." launch view it was started from
+				// as the game's own loop does on Linux; the menu came back over the game (or the game ended) and is
+				// still stuck there. Back out of it: the library it was launched from with the game still behind.
+				if (ui->view() == rnds::UI::LAUNCH) { ui->setLibrary(ui->systemIndex(), ui->gameIndex()); dirty = true; }
+				// (the game's save comes back from the emulator's folder to saves/, and the other emulator's copy
+				// of it is brought up to date; quick, only the files that changed)
+				banana::savenorm::normalize(banana::savenorm::rootOfData(o.data), false);
 			}
 		}
 #endif
@@ -4422,6 +4482,20 @@ int main(int argc, char** argv)
 			// 400-900 frames a second on one core)
 			if (!flipped) quietUntil = t0 + 1000.0 / 60;
 			else boost.frame(t0);	// moving: the clock stays up (frames that change nothing don't keep it)
+			// (the next frame is drawn without going through the poll below: read the keys that came in
+			// meanwhile here, or a direction press goes on repeating the animation and its release is
+			// never read)
+			{
+				int ifds[32], ifn = input.fds(ifds, 32);
+				if (ifn > 0)
+				{
+					pollfd ifp[32];
+					for (int i = 0; i < ifn; i++) ifp[i] = { ifds[i], POLLIN, 0 };
+					if (poll(ifp, ifn, 0) > 0)
+						for (int i = 0; i < ifn; i++)
+							if (ifp[i].revents & POLLIN) input.read(ifds[i], handle);
+				}
+			}
 			continue;	// see whether the next frame is due before sleeping
 		}
 

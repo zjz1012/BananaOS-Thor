@@ -29,6 +29,7 @@ namespace rnds
 		std::string time;		// "86h 12m"
 		bool fav = false;
 		bool app = false;			// the system is one app (the theme's systems.cfg says "[app]"): A on its tile starts it
+		bool apps = false;			// the Apps collection (a layout theme's "sys.apps")
 		bool inApps = false;		// the AYN Thor's tabs home: its entries are tiles of the Apps tab, no tab of its own
 		bool hasResume = false;		// a game to show on the "last played" chip
 		std::string resumeEyebrow;	// "Last played"
@@ -52,6 +53,11 @@ namespace rnds
 		std::string shot;		// a picture of the game running (screenshot, else its title screen), when there is one
 		std::string cart;		// the real cartridge scan (its label art fills the drawn cartridge)
 		std::string label;		// label art made from the cover (the media tool's "boxback"), when there is no scan
+		std::string marquee;	// the game's logo art (a layout theme's "game.marquee"); "" without one
+		std::string genre, year;	// its details (gamelist.xml): "Sports", "2005"; "" unknown
+		std::string developer, publisher, players, esrb;	// "Vicarious Visions", "Activision", "2", "E"
+		Color accent;			// its system's colour
+		bool tool = false;		// a tool among the games (a layout theme may show it as an app)
 		std::string cartArt;	// the bottom screen's cartridge picture when the host chose one (the DS game's own icon,
 								// Settings > Display & sound > DS cartridges): before the art above on the shelf
 		std::string rom;		// a DS ROM (.nds, .zip) whose own icon goes on the bottom screen's cartridge instead
@@ -176,6 +182,7 @@ namespace rnds
 		std::map<std::string, std::string> icons;	// system id -> .png
 		std::map<std::string, std::string> sounds;	// scroll, select, back, fav, ready, insert -> .wav, or "off"
 		bool dither = true;							// the screens' dot pattern
+		bool switches = false;						// Settings: a switch on an off/on row, a slider on Brightness and Volume
 		// Settings' panels: "" the Pixel look (banded, thick outlines, hard shadows), "flat" flat ones with a hairline
 		// edge and a highlight along the top; "material" Thor OLED's (a dark gradient lit along its top edge, a hairline
 		// inside it, the selection on the accent's plate or in an accent ring, button hints shaped like the buttons,

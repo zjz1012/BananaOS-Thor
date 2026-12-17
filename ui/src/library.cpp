@@ -329,12 +329,39 @@ namespace banana
 			else if (k == "perf") cur->perf = v;
 			else if (k == "always") cur->always = v == "yes" || v == "1" || v == "true";
 			else if (k == "flat") cur->flat = v == "yes" || v == "1" || v == "true";
+			else if (k == "aliases")
+			{
+				// (a card's roms folder may go by an alias, as ES-DE names them: pce for pcengine; only names that are
+				// one folder name, no spaces or slashes)
+				std::istringstream is(lower(v));
+				for (std::string a; std::getline(is, a, ',');)
+				{
+					a = trim(a);
+					if (!a.empty() && a.find_first_of(" /\\") == std::string::npos && a != cur->id) cur->aliases.push_back(a);
+				}
+			}
 			else if (k == "changed") cur->changed = v;
 			else if (k == "ext")
 			{
 				std::istringstream is(v);
 				std::string e;
 				while (is >> e) cur->exts.push_back(lower(e[0] == '.' ? e.substr(1) : e));
+			}
+		}
+		// a card's ROM folder may be one of the system's aliases rather than its id (Anbernic DDS's roms/pce for
+		// pcengine, ES-DE's folder names): when the system's own folder isn't there and an alias's is, scan that one
+		auto dirThere = [](const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode); };
+		for (auto& d : defs)
+		{
+			if (d.folder.empty() || d.folder[0] == '/' || d.aliases.empty()) continue;
+			bool stray = false;
+			for (auto& r : roots()) if (dirThere(folderPath(r, d.folder))) { stray = true; break; }
+			if (stray) continue;
+			for (auto& a : d.aliases)
+			{
+				for (auto& r : roots())
+					if (dirThere(folderPath(r, a))) { d.folder = a; stray = true; break; }
+				if (stray) break;
 			}
 		}
 		// the menu's own Files page on a user's copy too: banana/systems.conf replaces this file, and one made before
@@ -1049,6 +1076,7 @@ namespace banana
 		}
 		r.icon = themedIcon(s.def.id, look.icon);	// a user theme's own icon for the system (theme.h)
 		r.app = look.app;
+		r.apps = s.apps;
 		r.inApps = tabsHomeOn && !s.favorites && (inApps(s.def.id) || appsShelfTile(s.def.id));
 		r.games = (int)s.games.size();
 		long secs = 0;
@@ -1109,6 +1137,11 @@ namespace banana
 		r.last = relDay(g.last);
 		r.time = fmtTime(g.seconds);
 		r.box = g.box; r.cart = g.cart; r.label = g.label; r.video = g.video; r.shot = g.shot; r.path = g.path;
+		r.genre = g.genre; r.year = g.year;
+		{
+			Look lk = lookOf(systemOf(i).id);
+			r.accent = lk.hasAccent ? lk.accent : rnds::Color::hex(0x3d8ec4);
+		}
 		if (r.box.empty() && isDsRom(g.path, systemOf(i).id)) r.box = romIconCover(dataDir, g.path);	// its own icon
 		std::string ext = lower(g.path.substr(g.path.rfind('.') + 1));
 		// the DS ROM's own icon on the cartridge: when there is no art (from inside a .zip too), or on every one when the
@@ -1127,6 +1160,29 @@ namespace banana
 		}
 		r.fav = g.fav;
 		return r;
+	}
+
+	int Library::zoom(const std::string& view)
+	{
+		if (!zoomsRead)
+		{
+			zoomsRead = true;
+			std::ifstream f(dataDir + "/zoom.txt");
+			std::string k;
+			int v;
+			while (f >> k >> v) zooms[k] = v;
+		}
+		auto it = zooms.find(view);
+		return it == zooms.end() ? -1 : it->second;
+	}
+
+	void Library::setZoom(const std::string& view, int level)
+	{
+		zoom(view);	// (the file read first: its other views kept)
+		zooms[view] = level;
+		std::string a;
+		for (auto& e : zooms) a += e.first + " " + std::to_string(e.second) + "\n";
+		writeAtomic(dataDir + "/zoom.txt", a);
 	}
 
 	// the clock's time: now, or BANANA_NOW's (seconds since 1970) for the tests that compare two runs' pictures (a minute
