@@ -92,6 +92,28 @@ press. The pad's `BTN_MODE` is taken as the Home button too when it reaches the 
   or the button again, slides it down.
 - A hold in the menu itself does nothing, as on BananaOS.
 
+## Leaving the launcher: getting the stock desktop back
+
+BananaLauncher is the HOME app: boot and the Home button go to it, and it has no exit row of its own yet. The
+stock desktop is still installed beside it — only the preferred HOME activity points at the launcher. From adb
+(or any shell on the device):
+
+    cmd package set-home-activity com.anbernic.home/com.anbernic.home.ui.main.MainActivity
+    am start -n com.anbernic.home/com.anbernic.home.ui.main.MainActivity
+    am force-stop org.bananaos.launcher
+
+The first line makes the stock Anbernic launcher the preferred HOME (`cmd package
+resolve-activity --brief -c android.intent.category.HOME -a android.intent.action.MAIN` then prints it); the
+force-stop lets the bottom screen fall back from the launcher's `BottomActivity` to the system's
+secondary-display launcher. `Settings > Apps > Default apps > Home app` on the device does the same when the ROM
+exposes it. Nothing is uninstalled and no data is touched: `banana/` (settings, saves, scrapes) and the unpacked
+`root/` stay in the app's files directory.
+
+To run the launcher again without making it HOME, start it as an ordinary app (`am start -n
+org.bananaos.launcher/.HomeActivity`, or the Banana icon on the stock desktop): both screens come up. To make it
+HOME again, `cmd package set-home-activity org.bananaos.launcher/.HomeActivity` (the picker when both apps are
+installed also works).
+
 ## On the RG DDS (Anbernic's stock Android 16)
 
 Run on a real RG DDS (2026-12-17, through adb): the launcher as HOME, the library from `/storage/emulated/0/roms`,

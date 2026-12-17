@@ -138,6 +138,8 @@ adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
   - [ ] P1 NDS 双模拟器一致性（按内容 MD5）、DraStic 路径大小写；`romsync.json` 字段保留已完成。
   - [ ] 冲突 `resolve`/vault/journal/queue/`homesync_launch`（0.8 剩余同步特性，P2）。
   - [ ] 双机实测（安卓 ↔ BananaOS 原版，需第二台机器或已配对 RomM/Romhost 服务器）。
+- [ ] 启动器内「退出到原桌面 / 切换默认 HOME」入口：作为 HOME 应用时没有退出项，目前需 adb
+      `cmd package set-home-activity` 或系统「默认应用」设置切回（步骤见 `android/launcher/README.md`）。
 - [ ] 上游 0.7/0.8 功能按插件回移：随机游戏、Home row 改版、新版刮削页、家长控制、按游戏配置等。
 - [ ] 持续补齐 `GameInfo` 元数据（marquee / developer / publisher / players / esrb），让 Plaza 文库页完整显示。
 - [ ] 发布：整理 release 工作流与安装包。
