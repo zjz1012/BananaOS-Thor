@@ -24,6 +24,8 @@ namespace banana
 		void setWindow(int slot, ANativeWindow* w);
 		// display 1's size as the system reports it, before its activity is up (0 x 0: no second display)
 		void setBottomSize(int w, int h);
+		// display 0's size as the system reports it, before its surface is there (0 x 0: unknown)
+		void setTopSize(int w, int h);
 
 		// ---- input (android_input.cpp) ----
 		// a key, a stick or a touch from the app (UI thread): queued for the core, which reads it in its loop

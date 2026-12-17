@@ -24,7 +24,9 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fstream>
@@ -37,9 +39,17 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
+#include "boxart_zh.h"
 
 namespace
 {
+	std::string envOr(const char* k, const std::string& def) { const char* v = getenv(k); return v && *v ? v : def; }
+	// where the menu keeps its run files (banana-ui's /run/banana, on Android the app's tree), its data (banana/) and
+	// the games (roms/): the same places banana-sync takes from the app on Android (sync.cpp)
+	const std::string RUN = envOr("BANANA_RUN", "/run/banana");
+	const std::string DATA = envOr("BANANA_DATA", "/data/banana");
+	const std::string ROMS = envOr("BANANA_ROMS", "/data/roms");
+
 	// ---- libcurl, dlopen()ed as banana-ui does it ------------------------------------------------------------------
 	struct Curl
 	{
@@ -54,7 +64,12 @@ namespace
 		void (*slistFree)(void*) = nullptr;
 		bool load()
 		{
-			void* l = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
+			// (the image's libcurl.so.4; an Android build has it in the system's lib64 as libcurl.so, or beside this
+			// program when one is packaged with it)
+			const char* e = getenv("BANANA_CURL");
+			void* l = nullptr;
+			for (const char* name : { e && *e ? e : "", "libcurl.so.4", "/system/lib64/libcurl.so", "libcurl.so" })
+				if (*name && (l = dlopen(name, RTLD_NOW | RTLD_LOCAL))) break;
 			if (!l) return false;
 			init = (void* (*)(void))dlsym(l, "curl_easy_init");
 			setopt = (int (*)(void*, int, ...))dlsym(l, "curl_easy_setopt");
@@ -71,7 +86,7 @@ namespace
 	size_t onBody(char* p, size_t sz, size_t n, void* u) { ((std::string*)u)->append(p, sz * n); return sz * n; }
 	// the body of a GET, "" unless it answered 200. One handle per thread, kept: its connection is reused (the
 	// thumbnails' server is far and slow to greet; a new TLS connection for every picture took seconds each)
-	std::string get(const std::string& url, const std::vector<std::string>& headers = {})
+	std::string get(const std::string& url, const std::vector<std::string>& headers = {}, long timeout = 60)
 	{
 		thread_local void* h = nullptr;
 		if (!h) h = cu.init();
@@ -83,7 +98,7 @@ namespace
 		cu.setopt(h, URL, url.c_str());
 		cu.setopt(h, USERAGENT, "BananaOS banana-scrape (+https://github.com/JorreFog/BananaLinux)");
 		cu.setopt(h, NOSIGNAL, 1L);
-		cu.setopt(h, TIMEOUT, 60L);
+		cu.setopt(h, TIMEOUT, timeout);
 		cu.setopt(h, FOLLOWLOCATION, 1L);
 		cu.setopt(h, WRITEFUNCTION, onBody);
 		cu.setopt(h, WRITEDATA, &body);
@@ -187,6 +202,134 @@ namespace
 		}
 		return out;
 	}
+
+	// ---- a libretro collection: its names and pictures, from the thumbnails server or (when it has no list: it was
+	// down for days in December 2026) from the collection's GitHub repository (libretro-thumbnails/<name>, spaces as _).
+	// GitHub: the folder's names from the tree API (git/trees, a few MB a folder, kept a week in banana/cache/libretro)
+	// and the pictures from raw.githubusercontent.com. boxart_libretro_url picks another thumbnails server.
+	bool jsonField(const std::string& j, size_t from, const char* key, std::string& val, size_t& end)
+	{
+		std::string k = std::string("\"") + key + "\"";
+		size_t p = j.find(k, from);
+		if (p == std::string::npos) return false;
+		p = j.find(':', p + k.size());
+		if (p == std::string::npos) return false;
+		p++;
+		while (p < j.size() && (j[p] == ' ' || j[p] == '\t' || j[p] == '\n' || j[p] == '\r')) p++;
+		if (p >= j.size() || j[p] != '"') return false;
+		p++;
+		val.clear();
+		while (p < j.size() && j[p] != '"')
+		{
+			if (j[p] == '\\' && p + 1 < j.size()) { val += j[p + 1]; p += 2; }
+			else val += j[p++];
+		}
+		end = p + 1;
+		return true;
+	}
+	// the sha of a directory in a tree JSON ("path": "Named_Boxarts", ..., "sha": "...")
+	std::string treeSha(const std::string& json, const std::string& name)
+	{
+		size_t at = 0, e = 0;
+		std::string v;
+		while (jsonField(json, at, "path", v, at))
+		{
+			size_t close = json.find('}', at);
+			std::string rest = close == std::string::npos ? json.substr(at) : json.substr(at, close - at);
+			if (v == name)
+			{
+				std::string sha;
+				return jsonField(rest, 0, "sha", sha, e) ? sha : "";
+			}
+		}
+		return "";
+	}
+	// the names of a tree JSON's files ("path": "...png" where "type": "blob")
+	std::vector<std::string> treeNames(const std::string& json)
+	{
+		std::vector<std::string> out;
+		size_t at = 0, e = 0;
+		std::string v, type;
+		while (jsonField(json, at, "path", v, at))
+		{
+			size_t close = json.find('}', at);
+			std::string rest = close == std::string::npos ? json.substr(at) : json.substr(at, close - at);
+			if (jsonField(rest, 0, "type", type, e) && type == "blob") out.push_back(v);
+		}
+		return out;
+	}
+	// the thumbnails server answered no list once: GitHub for the rest of this run (it was down for days in December
+	// 2026: one failed try a run, not one per folder and system)
+	bool libretroServerDown = false;
+	struct Libretro
+	{
+		std::string collection, server = "https://thumbnails.libretro.com/", repo;
+		std::map<std::string, std::vector<std::string>> lists;	// kind -> names
+		std::map<std::string, bool> gh;	// kind -> the list came from GitHub
+
+		void init(const std::string& c, const std::string& srv)
+		{
+			collection = c;
+			server = srv.empty() ? "https://thumbnails.libretro.com/" : srv;
+			if (server.back() != '/') server += '/';
+			repo = c;
+			for (auto& ch : repo) if (ch == ' ') ch = '_';
+		}
+		const std::vector<std::string>& names(const char* kind)
+		{
+			auto it = lists.find(kind);
+			if (it != lists.end()) return it->second;
+			std::vector<std::string> out;
+			bool fromGh = false;
+			if (!libretroServerDown)
+			{
+				out = indexNames(get(server + esc(collection) + "/" + kind + "/", {}, 15));
+				if (out.empty()) libretroServerDown = true;
+			}
+			if (out.empty()) { out = githubNames(kind); fromGh = true; }
+			gh[kind] = fromGh;
+			return lists[kind] = std::move(out);
+		}
+		std::string url(const char* kind, const std::string& name) const
+		{
+			auto it = gh.find(kind);
+			if (it != gh.end() && it->second)
+				return "https://raw.githubusercontent.com/libretro-thumbnails/" + repo + "/master/" + kind + "/" + esc(name) + ".png";
+			return server + esc(collection) + "/" + kind + "/" + esc(name) + ".png";
+		}
+		std::vector<std::string> githubNames(const char* kind)
+		{
+			std::vector<std::string> out;
+			// the folder's names kept a week on the card: the API allows 60 requests an hour from one address
+			std::string dir = DATA + "/cache/libretro", cache = dir + "/" + repo + "_" + kind + ".txt";
+			struct stat st;
+			if (stat(cache.c_str(), &st) == 0 && time(nullptr) - st.st_mtime < 7 * 86400)
+			{
+				std::ifstream f(cache);
+				for (std::string ln; std::getline(f, ln);) if (!ln.empty()) out.push_back(ln);
+				if (!out.empty()) return out;
+			}
+			std::string root = get("https://api.github.com/repos/libretro-thumbnails/" + repo + "/git/trees/master");
+			std::string sha = treeSha(root, kind);
+			if (sha.empty()) return out;
+			std::string tree = get("https://api.github.com/repos/libretro-thumbnails/" + repo + "/git/trees/" + sha);
+			for (auto& p : treeNames(tree))
+				if (p.size() > 4 && lower(p.substr(p.size() - 4)) == ".png") out.push_back(p.substr(0, p.size() - 4));
+			if (!out.empty())
+			{
+				mkdir((DATA + "/cache").c_str(), 0755);
+				mkdir(dir.c_str(), 0755);
+				std::string tmp = cache + ".new";
+				if (FILE* f = fopen(tmp.c_str(), "w"))
+				{
+					for (auto& n : out) fprintf(f, "%s\n", n.c_str());
+					fclose(f);
+					rename(tmp.c_str(), cache.c_str());
+				}
+			}
+			return out;
+		}
+	};
 	// a metadat DAT's games: name -> the field's value (genre "Role-Playing", releaseyear "2009")
 	std::map<std::string, std::string> datField(const std::string& dat, const char* field)
 	{
@@ -244,7 +387,7 @@ namespace
 	}
 
 	// ---- the card ---------------------------------------------------------------------------------------------------
-	struct System { std::string id, name, folder; std::vector<std::string> exts; };
+	struct System { std::string id, name, folder; std::vector<std::string> exts, aliases; };
 	const std::map<std::string, std::string> LIBRETRO = {
 		{ "nds", "Nintendo - Nintendo DS" }, { "gba", "Nintendo - Game Boy Advance" }, { "gbc", "Nintendo - Game Boy Color" },
 		{ "gb", "Nintendo - Game Boy" }, { "nes", "Nintendo - Nintendo Entertainment System" },
@@ -294,6 +437,29 @@ namespace
 			if (k == "name") cur->name = v;
 			else if (k == "folder") cur->folder = v;
 			else if (k == "ext") { std::istringstream e(v); std::string x; while (e >> x) cur->exts.push_back(lower(x)); }
+			else if (k == "aliases")
+			{
+				// (a card's roms folder may go by an alias, as ES-DE names them: pce for pcengine, n3ds for 3ds; only
+				// names that are one folder name)
+				std::istringstream a(v);
+				std::string x;
+				while (a >> x) { std::string al = lower(x); if (al.find_first_of("/\\") == std::string::npos && al != cur->id) cur->aliases.push_back(al); }
+			}
+		}
+		return out;
+	}
+	bool dirThere(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode); }
+	// the systems, with each one's folder taken from its aliases when its own isn't on the card (as library.cpp does:
+	// the RG DS's roms/pce for pcengine)
+	std::vector<System> loadSystems(const std::string& conf, const std::string& roms)
+	{
+		std::vector<System> out = systems(conf);
+		for (auto& s : out)
+		{
+			if (s.folder.empty() || s.folder[0] == '/' || s.aliases.empty()) continue;
+			if (dirThere(roms + "/" + s.folder)) continue;
+			for (const auto& a : s.aliases)
+				if (dirThere(roms + "/" + a)) { s.folder = a; break; }
 		}
 		return out;
 	}
@@ -331,8 +497,8 @@ namespace
 		if (s == statusLine) return;
 		statusLine = s;
 		if (getenv("BANANA_SCRAPE_VERBOSE")) fprintf(stderr, "%s\n", s.c_str());
-		std::string tmp = "/run/banana/scrape.status.new";
-		if (FILE* f = fopen(tmp.c_str(), "w")) { fprintf(f, "%s\n", s.c_str()); fclose(f); rename(tmp.c_str(), "/run/banana/scrape.status"); }
+		std::string tmp = RUN + "/scrape.status.new";
+		if (FILE* f = fopen(tmp.c_str(), "w")) { fprintf(f, "%s\n", s.c_str()); fclose(f); rename(tmp.c_str(), (RUN + "/scrape.status").c_str()); }
 	}
 	// ---- TwilightBoxart (KirovAir/TwilightBoxart, an open API for thin clients: a DS on Wi-Fi among them) ---------
 	// GET <base>/v2/art.png?name=<file name>&header=<base64 of its first 512 bytes>: PNG bytes, or an empty 404 when it
@@ -382,7 +548,7 @@ int main(int argc, char** argv)
 	auto setting = [](const char* key, const std::string& def)
 	{
 		std::string r = def, ln;
-		for (const char* path : { "/etc/banana/settings.conf", "/data/banana/settings.conf" })
+		for (const std::string& path : { std::string("/etc/banana/settings.conf"), DATA + "/settings.conf" })
 		{
 			std::ifstream f(path);
 			while (std::getline(f, ln))
@@ -405,43 +571,51 @@ int main(int argc, char** argv)
 	const std::set<std::string> TWILIGHT = { "nds", "gba", "gbc", "gb", "nes", "snes", "megadrive", "n64" };
 	std::set<std::string> misses;
 	std::mutex missMu;
-	const std::string MISSES = "/data/banana/cache/twilight-miss.txt";
+	const std::string MISSES = DATA + "/cache/twilight-miss.txt";
 	if (!twilight.empty() && !force)
 	{
 		std::ifstream f(MISSES);
 		for (std::string ln; std::getline(f, ln);) misses.insert(ln);
 	}
-	const char* roms = getenv("BANANA_ROMS") ? getenv("BANANA_ROMS") : "/data/roms";
+	const std::string roms = ROMS;
 	// the merged list banana-ui-session made (systems-merge: the card's systems.conf over the image's), never the card's
-	// file alone
-	std::string conf = getenv("BANANA_SYSTEMS") ? getenv("BANANA_SYSTEMS") :
-		access("/run/banana/systems.conf", R_OK) == 0 ? "/run/banana/systems.conf" : "/etc/banana/systems.conf";
-	const std::string MATCHES = "/data/banana/boxart-match.tsv";
+	// file alone; on Android the app's nativeStart writes it into the run folder
+	const std::string conf = envOr("BANANA_SYSTEMS",
+		access((RUN + "/systems.conf").c_str(), R_OK) == 0 ? RUN + "/systems.conf" : "/etc/banana/systems.conf");
+	const std::string MATCHES = DATA + "/boxart-match.tsv";
+	// Chinese file names -> the English names libretro's collections know (boxart-zh.tsv: ui/assets, the fork's table)
+	banana::boxart_zh::Table zhNames;
+	zhNames.load({ envOr("BANANA_BOXART_ZH", "/usr/share/banana/boxart-zh.tsv"), DATA + "/boxart-zh.tsv" });
+	// the thumbnails server (settings.conf's boxart_libretro_url: a mirror when the libretro one is down)
+	const std::string libretroServer = setting("boxart_libretro_url", "https://thumbnails.libretro.com");
 	if (argc >= 4 && (!strcmp(argv[1], "--search") || !strcmp(argv[1], "--match")))
 	{
 		bool match = !strcmp(argv[1], "--match");
 		if (match && argc < 5) return 2;
 		if (!cu.load()) { printf("ERROR libcurl is missing\n"); return 1; }
-		std::string base, sysFolder;
-		for (auto& sys : systems(conf))
+		Libretro li;
+		std::string sysFolder;
+		for (auto& sys : loadSystems(conf, roms))
 			if (sys.id == argv[2])
 			{
 				auto lr = LIBRETRO.find(sys.id);
-				if (lr != LIBRETRO.end()) base = "https://thumbnails.libretro.com/" + esc(lr->second) + "/";
+				if (lr != LIBRETRO.end()) li.init(lr->second, libretroServer);
 				sysFolder = sys.folder;
 			}
-		if (base.empty()) { printf("ERROR libretro has no covers for this system\n"); return 1; }
+		if (li.collection.empty()) { printf("ERROR libretro has no covers for this system\n"); return 1; }
 		if (!match)
 		{
-			std::string idx = get(base + "Named_Boxarts/");
-			if (idx.empty()) { printf("ERROR no connection\n"); return 1; }
+			const std::vector<std::string>& boxes = li.names("Named_Boxarts");
+			if (boxes.empty()) { printf("ERROR no connection\n"); return 1; }
 			// the words typed, each found in a name (as a whole word: a point, as the start of one: half), the names
 			// with the most first, then as the scrape prefers them (the USA's, the world's, Europe's; demos and betas
-			// last), then the shortest (fewer words besides)
+			// last), then the shortest (fewer words besides). A Chinese name goes through the table first
+			std::string qraw = zhNames.resolve(argv[2], argv[3]);
+			if (qraw.empty()) qraw = argv[3];
 			std::vector<std::string> want;
-			{ std::istringstream in(words(argv[3])); std::string w; while (in >> w) want.push_back(w); }
+			{ std::istringstream in(words(qraw)); std::string w; while (in >> w) want.push_back(w); }
 			std::vector<std::pair<int, std::string>> hits;
-			for (auto& n : indexNames(idx))
+			for (auto& n : boxes)
 			{
 				std::vector<std::string> have;
 				{ std::istringstream in(words(n)); std::string w; while (in >> w) have.push_back(w); }
@@ -453,10 +627,10 @@ int main(int argc, char** argv)
 					pts += best;
 				}
 				// the letters typed, in a row, inside the name's ("fire red" in "FireRed Version"): as if every word fit
-				std::string q = norm(argv[3]);
+				std::string q = norm(qraw);
 				if (q.size() >= 3 && norm(n).find(q) != std::string::npos) pts = std::max(pts, (int)want.size() * 2 + 1);
 				if (pts == 0) continue;
-				hits.push_back({ pts * 100000 + score(n, argv[3]) * 100 - (int)have.size(), n });
+				hits.push_back({ pts * 100000 + score(n, qraw) * 100 - (int)have.size(), n });
 			}
 			std::stable_sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
 			for (size_t i = 0; i < hits.size() && i < 40; i++) printf("NAME\t%s\n", hits[i].second.c_str());
@@ -474,7 +648,7 @@ int main(int argc, char** argv)
 			else
 			{
 				sysDirs.push_back(std::string(roms) + "/" + sysFolder);
-				std::ifstream f(getenv("BANANA_SD2") ? getenv("BANANA_SD2") : "/run/banana/sd2/roms");
+				std::ifstream f(envOr("BANANA_SD2", RUN + "/sd2/roms").c_str());
 				std::string ln;
 				if (std::getline(f, ln))
 				{
@@ -485,13 +659,15 @@ int main(int argc, char** argv)
 			for (auto& d : sysDirs) if (!d.empty() && rom.compare(0, d.size() + 1, d + "/") == 0) dir = d;
 		}
 		std::string stem = file.substr(0, file.rfind('.'));
-		std::string box = get(base + "Named_Boxarts/" + esc(name) + ".png");
+		li.names("Named_Boxarts");
+		li.names("Named_Titles");
+		std::string box = get(li.url("Named_Boxarts", name));
 		if (box.empty()) { printf("ERROR no cover by that name\n"); return 1; }
 		mkdir((dir + "/media").c_str(), 0755);
 		mkdir((dir + "/media/box").c_str(), 0755);
 		if (!savePicture(box, dir + "/media/box/" + stem + ".jpg", 512)) { printf("ERROR the card can't be written\n"); return 1; }
 		unlink((dir + "/media/box/" + stem + ".png").c_str());	// (an older PNG would win over it)
-		std::string title = get(base + "Named_Titles/" + esc(name) + ".png");
+		std::string title = get(li.url("Named_Titles", name));
 		if (!title.empty())
 		{
 			mkdir((dir + "/media/label").c_str(), 0755);
@@ -510,19 +686,21 @@ int main(int argc, char** argv)
 		printf("OK%s\n", title.empty() ? " cover" : " cover title");
 		return 0;
 	}
-	// bananad doesn't put the handheld to sleep for idleness while a scrape runs (its pid in /run/banana/awake.pid; not
-	// for --search and --match above, which are short and would take the file away from a scrape running beside them)
-	if (FILE* f = fopen("/run/banana/awake.pid", "w")) { fprintf(f, "%d\n", (int)getpid()); fclose(f); }
-	struct Unlink { ~Unlink() { unlink("/run/banana/awake.pid"); } } awake;
+	// bananad doesn't put the handheld to sleep for idleness while a scrape runs (its pid in awake.pid; not for
+	// --search and --match above, which are short and would take the file away from a scrape running beside them)
+	const std::string AWAKE = RUN + "/awake.pid";
+	if (FILE* f = fopen(AWAKE.c_str(), "w")) { fprintf(f, "%d\n", (int)getpid()); fclose(f); }
+	struct Unlink { std::string p; ~Unlink() { unlink(p.c_str()); } } awake{ AWAKE };
 	if (!cu.load()) { status("error libcurl is missing"); return 1; }
-	if (get("https://thumbnails.libretro.com/").empty()) { status("error no connection"); return 1; }
+	// (the thumbnails server, or GitHub when it answers nothing: the collections' repositories)
+	if (get(libretroServer, {}, 15).empty() && get("https://api.github.com/", {}, 15).empty()) { status("error no connection"); return 1; }
 	std::map<std::string, std::string> matches;	// the games' own matches (--match): "<system>/<stem>" -> name
 	{
 		std::ifstream f(MATCHES);
 		for (std::string ln; std::getline(f, ln);) { size_t t = ln.find('\t'); if (t != std::string::npos) matches[ln.substr(0, t)] = ln.substr(t + 1); }
 	}
 
-	struct Job { System sys; std::string dir, rel, stem, box, title; };
+	struct Job { System sys; std::string dir, rel, stem, match, box, title; };	// match: stem, or its English name from the table
 	std::vector<Job> jobs;
 	std::map<std::string, std::map<std::string, std::string>> genres, years;	// per system: norm name -> value
 	int total = 0;
@@ -530,7 +708,7 @@ int main(int argc, char** argv)
 	// offers in /run/banana/sd2/roms, as the library reads it); its art goes on that card, beside its games
 	std::vector<std::string> roots = { roms };
 	{
-		std::ifstream f(getenv("BANANA_SD2") ? getenv("BANANA_SD2") : "/run/banana/sd2/roms");
+		std::ifstream f(envOr("BANANA_SD2", RUN + "/sd2/roms").c_str());
 		std::string ln;
 		if (std::getline(f, ln))
 		{
@@ -539,7 +717,7 @@ int main(int argc, char** argv)
 			if (!ln.empty() && ln != roms) roots.push_back(ln);
 		}
 	}
-	for (auto& sys : systems(conf))
+	for (auto& sys : loadSystems(conf, roms))
 	{
 		auto lr = LIBRETRO.find(sys.id);
 		if (lr == LIBRETRO.end()) continue;
@@ -556,9 +734,11 @@ int main(int argc, char** argv)
 		}
 		if (places.empty()) continue;
 		status("running 0 " + std::to_string(total + count) + " " + sys.name + "|the list of covers");
-		// the collection's names, to match ours against
-		std::string base = "https://thumbnails.libretro.com/" + esc(lr->second) + "/";
-		std::vector<std::string> boxes = indexNames(get(base + "Named_Boxarts/")), titles = indexNames(get(base + "Named_Titles/"));
+		// the collection's names, to match ours against (the thumbnails server, or GitHub when it has no list)
+		Libretro li;
+		li.init(lr->second, libretroServer);
+		const std::vector<std::string>& boxes = li.names("Named_Boxarts");
+		const std::vector<std::string>& titles = li.names("Named_Titles");
 		std::map<std::string, std::vector<std::string>> byBox, byTitle, byBoxW, byTitleW;
 		for (auto& n : boxes) { byBox[norm(n)].push_back(n); byBoxW[words(n)].push_back(n); }
 		for (auto& n : titles) { byTitle[norm(n)].push_back(n); byTitleW[words(n)].push_back(n); }
@@ -579,15 +759,18 @@ int main(int argc, char** argv)
 			j.sys = sys; j.dir = dir; j.rel = rel;
 			std::string fname = rel.substr(rel.rfind('/') == std::string::npos ? 0 : rel.rfind('/') + 1);
 			j.stem = fname.substr(0, fname.rfind('.'));
+			j.match = j.stem;
+			if (std::string zh = zhNames.resolve(sys.id, j.stem); !zh.empty()) j.match = zh;	// (a Chinese name: libretro's English one)
 			auto mi = matches.find(sys.id + "/" + j.stem);
 			if (mi != matches.end())
 			{
-				j.box = base + "Named_Boxarts/" + esc(mi->second) + ".png";
-				j.title = base + "Named_Titles/" + esc(mi->second) + ".png";
+				j.box = li.url("Named_Boxarts", mi->second);
+				j.title = li.url("Named_Titles", mi->second);
+				j.match = mi->second;
 				jobs.push_back(j);
 				continue;
 			}
-			std::string k = norm(j.stem), kw = words(j.stem);
+			std::string k = norm(j.match), kw = words(j.match);
 			// the same name; the same words in another order; then, as a last try, one name the start of the other
 			// ("Aero the Acro-Bat" and "Aero the Acro-Bat - Rascal Rival Revenge", "Rayman 3 - Hoodlum Havoc" and
 			// "Rayman 3"), at least 8 letters, the closest in length
@@ -610,8 +793,8 @@ int main(int argc, char** argv)
 				}
 				return bestV;
 			};
-			if (auto v = find(byBox, byBoxW)) j.box = base + "Named_Boxarts/" + esc(best(*v, j.stem)) + ".png";
-			if (auto v = find(byTitle, byTitleW)) j.title = base + "Named_Titles/" + esc(best(*v, j.stem)) + ".png";
+			if (auto v = find(byBox, byBoxW)) j.box = li.url("Named_Boxarts", best(*v, j.stem));
+			if (auto v = find(byTitle, byTitleW)) j.title = li.url("Named_Titles", best(*v, j.stem));
 			jobs.push_back(j);
 		}
 		total += count;
@@ -667,7 +850,7 @@ int main(int argc, char** argv)
 	for (auto& t : pool) t.join();
 	if (!twilight.empty())
 	{
-		mkdir("/data/banana/cache", 0755);
+		mkdir((DATA + "/cache").c_str(), 0755);
 		std::ofstream f(MISSES);
 		for (auto& m : misses) f << m << "\n";
 	}
@@ -683,7 +866,7 @@ int main(int argc, char** argv)
 		for (const Job* j : kv.second)
 		{
 			if (x.find("<path>./" + xmlEsc(j->rel) + "</path>") != std::string::npos || x.find("<path>" + xmlEsc(j->rel) + "</path>") != std::string::npos) continue;
-			std::string k = norm(j->stem), kw = words(j->stem), g, y;
+			std::string k = norm(j->match), kw = words(j->match), g, y;
 			auto& G = genres[j->sys.id];
 			auto& Y = years[j->sys.id];
 			auto gi = G.find(k); if (gi == G.end()) gi = G.find(kw); if (gi != G.end()) g = gi->second;

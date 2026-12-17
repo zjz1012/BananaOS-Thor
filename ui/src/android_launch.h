@@ -14,6 +14,8 @@
 //   mime     = application/octet-stream              (optional) the data's type
 //   flags    = FLAG_ACTIVITY_NEW_TASK FLAG_ACTIVITY_CLEAR_TASK   (optional) Intent flag names, space separated
 //   core     = mgba                                  the RetroArch core, for %CORE% (settings.conf's core.<id> wins)
+//   label    = DuckStation                           the emulator's name, for Settings > Other systems > Emulators
+//   note     = accurate PlayStation emulation...     one line about it, the top screen's hint while the row is picked
 //   extra.ROM = %ROM%                                any number of string extras; %ROM% the ROM's path, %ROMURI% its
 //   extra.LIBRETRO = .../cores/%CORE%_libretro_android.so         content URI, %CORE% the core, %ROMTEXT% the ROM
 //                                                    file's first non-empty line, %ROMKEY:<k>% the value of "k = v"
@@ -36,6 +38,7 @@ namespace banana
 		{
 			std::string system;		// the section's name: a systems.conf id
 			std::string package, activity, action = "android.intent.action.VIEW", data = "none", mime, core;
+			std::string label, note;	// the emulator's name and a line about it (Settings > Other systems > Emulators)
 			std::vector<std::string> flags;
 			std::vector<std::pair<std::string, std::string>> extras;	// in the file's order
 			std::string file;		// the table it came from (the log says which)
@@ -54,6 +57,8 @@ namespace banana
 			// package = none: the system isn't offered on Android
 			bool hidden(const std::string& system) const;
 			size_t size() const { return entries.size(); }
+			// every section read so far ("<id>" and "<id>.<variant>"), in name order: Settings' emulator rows
+			const std::map<std::string, Entry>& all() const { return entries; }
 			std::vector<std::string> warnings;
 
 		private:

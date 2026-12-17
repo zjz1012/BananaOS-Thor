@@ -460,7 +460,7 @@ namespace banana
 		void renderGame();
 		// the keyboard types a text for a purpose: a Wi-Fi password, or an account's name or password
 		// (banana/accounts.conf: RetroAchievements for DraStic and RetroArch, ScreenScraper for the scraper to come)
-		enum Entry { ENTRY_WIFI, ENTRY_RA_USER, ENTRY_RA_PASS, ENTRY_SS_USER, ENTRY_SS_PASS, ENTRY_SMB_USER, ENTRY_SMB_PASS, ENTRY_GAME_NAME, ENTRY_GAME_SORT, ENTRY_ART_SEARCH, ENTRY_DS_NAME, ENTRY_SEARCH, ENTRY_HS_ADDR, ENTRY_HS_CODE, ENTRY_BETA_PASS, ENTRY_FOLDER, ENTRY_RENAME, ENTRY_BSHARE_PIN, ENTRY_BSHARE_MYPIN, ENTRY_SERVER, ENTRY_STEAM_USER, ENTRY_STEAM_PASS, ENTRY_STEAM_CODE, ENTRY_SGDB_KEY } entry = ENTRY_WIFI;
+		enum Entry { ENTRY_WIFI, ENTRY_RA_USER, ENTRY_RA_PASS, ENTRY_SS_USER, ENTRY_SS_PASS, ENTRY_SMB_USER, ENTRY_SMB_PASS, ENTRY_GAME_NAME, ENTRY_GAME_SORT, ENTRY_ART_SEARCH, ENTRY_DS_NAME, ENTRY_SEARCH, ENTRY_HS_ADDR, ENTRY_HS_CODE, ENTRY_BETA_PASS, ENTRY_FOLDER, ENTRY_RENAME, ENTRY_BSHARE_PIN, ENTRY_BSHARE_MYPIN, ENTRY_SERVER, ENTRY_STEAM_USER, ENTRY_STEAM_PASS, ENTRY_STEAM_CODE, ENTRY_SGDB_KEY, ENTRY_LS_URL, ENTRY_LS_USER, ENTRY_LS_PASS } entry = ENTRY_WIFI;
 		std::string entryTitle, entrySub;
 		std::string entryHelp;		// what the keyboard is for, when the purpose says it itself (Files' names, Bshare's PINs)
 		size_t entryMax = 63;		// the longest text (Wi-Fi's 63; a path or an address is longer)
@@ -859,6 +859,41 @@ namespace banana
 		mutable double hsPairedAt = -1e18;
 		void syncBar(float x, float y, float w);
 		std::string syncTool() const;
+#ifdef __ANDROID__
+		// Emulator saves (save_norm.h): the emulators' save folders on the card and what Banana keeps in step with
+		// saves/ and states/ (Network > Home server > Emulator saves). The list is read again at most every 2 s
+		struct SaveEmu { std::string id; int state = 3; int saves = 0; };	// state: 0 ready, 1 setup, 2 unsupported, 3 info
+		mutable std::vector<SaveEmu> saveEmus;
+		mutable double saveEmusAt = -1e18;
+		std::string saveValue(const std::string& key) const;	// its row's value: "3 saves", "Not set up", "Not synced"
+		void openSaveApp(const std::string& pkg);				// the emulator's own settings page (Platform's openapp)
+#endif
+		// LinkSave (Network > LinkSave): banana-linksave runs on its own and says how far it got in
+		// /run/banana/linksave.status; the WebDAV address and user name are read from linksave/Config/config.toml
+		// (the card's linksave folder), the password from banana/accounts.conf (linksave_password)
+		std::string lsLine;				// that file's line, as last read
+		double lsNext = 0;
+		mutable std::string lsUrlV, lsUserV;	// config.toml's url and username ("not set": "" / the template's)
+		mutable bool lsPassV = false;			// a password is set (accounts.conf or config.toml)
+		mutable double lsCfgAt = -1e18;
+		bool lsRunning() const { return lsLine.compare(0, 8, "running ") == 0; }
+		bool pollLinkSave(double t);	// true when the line changed
+		void startLinkSave(const std::string& mode);
+		std::string lsShort() const;	// for a row: "Not yet", "2 / 5", "Done", "Conflicts", "Didn't all work", "Not set up"
+		std::string lsTool() const;		// banana-linksave (BANANA_LINKSAVE: the app's libbanana_linksave.so)
+		void lsReadConf() const;		// config.toml read again, at most every 2 s
+		void lsBar(float x, float y, float w);	// the progress bar and the game being synced, while it runs
+		// Syncthing (Network > Syncthing): banana-syncthing (ui/src/syncthing.cpp) runs the Go daemon on the card;
+		// its pid is in /run/banana/syncthing.pid, its device ID in syncthing/config/config.xml
+		std::string stPid, stId;		// the pid text as last read, and the device ID
+		double stNext = 0;
+		mutable double stCfgAt = -1e18;
+		bool stRunning() const;			// the pid is alive
+		bool pollSyncthing(double t);	// true when the pid or the device ID changed
+		void startSyncthing(bool on);	// the On/Off row: banana-syncthing start or stop
+		void openSyncthingWeb();		// the Web page row: Platform's openurl (the browser)
+		std::string stTool() const;		// banana-syncthing (BANANA_SYNCTHING: the app's libbanana_syncthing.so)
+		std::string stPageShort() const;	// for the Network row: "On", "Starting", "Off"
 		void scrapeBar(float x, float y, float w);	// the progress bar and the game being fetched, while it runs
 		struct RaWatch;							// the achievements: RetroArch's log and the server (settings.cpp)
 		std::shared_ptr<RaWatch> raw;
@@ -1048,8 +1083,17 @@ namespace banana
 		std::string helpOf(int item);
 		std::string gameHelpOf(int row);
 		void icon(const std::string& name, float x, float y, int scale);
+		bool pictureIcon(const std::string& name, float x, float y, int scale, bool centred);
 		void iconCentred(const std::string& name, float cx, float y, int scale);
 		void arrow(bool right, float x, float y, const rnds::Color& c);
+		// a theme's "switches": an off/on row's switch (its state 0 or 1; -1 not such a row), Brightness and Volume's slider
+		int switchOf(const Item& it) const;
+		void pill(float x, float y, float w, float h, const rnds::Color& c);
+		void drawSwitch(float x, float y, bool state, bool picked);
+		void drawSlider(float x, float y, float w, float frac, bool picked);
+		// a Glass theme's box (theme.h's glassLook): the screen its picture, a panel frosted glass (glass.h) with the
+		// theme's tint and hairline edge (the accent's when on), the picked row the accent. False: not one of those
+		bool glassBox(const std::string& kind, bool on, float x, float y, float w, float h);
 		void face(const std::string& key, const std::string& label, float x, float w, float y = 422);
 		float faceWidth(const std::string& key, const std::string& label, float most = FACE_MAX);
 		// a page's buttons along the bottom panel: B and the page's others from the left, its main one (right) at the

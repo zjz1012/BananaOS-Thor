@@ -40,6 +40,7 @@ namespace banana
 		std::condition_variable waitCv;
 		int changedFd = -1;			// the Display's pollFd(): a surface came, went or changed
 		int bottomW = 0, bottomH = 0;	// display 1's size from the system (no activity on it yet)
+		int topW = 0, topH = 0;		// display 0's size from the system (no surface on it yet)
 
 		int changed()
 		{
@@ -100,6 +101,7 @@ namespace banana
 		}
 
 		void setBottomSize(int w, int h) { bottomW = w; bottomH = h; }
+		void setTopSize(int w, int h) { topW = w; topH = h; }
 	}
 
 	bool Display::wantSdl() { return false; }
@@ -128,8 +130,9 @@ namespace banana
 		for (int s = 0; s < 2; s++)
 		{
 			std::lock_guard<std::mutex> l(wins[s].m);
-			pw[s] = wins[s].w ? wins[s].width : s == 1 && bottomW > 0 ? bottomW : 1240;
-			ph[s] = wins[s].w ? wins[s].height : s == 1 && bottomH > 0 ? bottomH : 1080;
+			if (wins[s].w) { pw[s] = wins[s].width; ph[s] = wins[s].height; }
+			else if (s == 0) { pw[s] = topW > 0 ? topW : 1240; ph[s] = topH > 0 ? topH : 1080; }
+			else { pw[s] = bottomW > 0 ? bottomW : 1240; ph[s] = bottomH > 0 ? bottomH : 1080; }
 		}
 		canvasFor(pw[0], ph[0], 0, pw[1], ph[1], 0, W, H);
 		screensFor(pw, ph);

@@ -42,6 +42,7 @@ public final class Core {
     static native void nativeStart(String root, String[] env, String[] args);
     static native void nativeSurface(int slot, Surface surface);
     static native void nativeBottomSize(int w, int h);
+    static native void nativeTopSize(int w, int h);
     static native void nativeKey(boolean down, int evdevCode);
     static native void nativeAxes(int device, float x, float y, float hatX, float hatY);
     static native void nativeTouch(int screen, int action, float nx, float ny, boolean wide);
@@ -59,8 +60,16 @@ public final class Core {
         unpack();
         pickStorage();
         Platform.init(app);
-        // display 1's size, for a bottom screen whose activity isn't up yet
+        FileServer.resume();	// (File sharing left on: the card's web pages again, http://<ip>:8080/)
+        syncthingResume();	// (Syncthing left on: the daemon again, its page http://<ip>:8384/)
+        // both displays' sizes, for a screen whose surface isn't up yet (the core opens before the first surface)
         DisplayManager dm = app.getSystemService(DisplayManager.class);
+        Display top = dm.getDisplay(Display.DEFAULT_DISPLAY);
+        if (top != null) {
+            android.graphics.Point tp = new android.graphics.Point();
+            top.getRealSize(tp);
+            nativeTopSize(tp.x, tp.y);
+        }
         Display bottom = bottomDisplay(dm);
         if (bottom != null) {
             android.graphics.Point p = new android.graphics.Point();
@@ -75,6 +84,23 @@ public final class Core {
         env.add("BANANA_BACKLIGHT_BOTTOM=bottom");
         env.add("BANANA_HOME_KEY=1");
         env.add("BANANA_ANDROID=1");
+        // the Home server helper (libbanana_sync.so: an executable the app runs) and the menu's run folder (the
+        // core's /run/banana, where banana-sync writes sync.status and sync.pid)
+        env.add("BANANA_SYNC=" + new File(app.getApplicationInfo().nativeLibraryDir, "libbanana_sync.so").getPath());
+        // the box art scraper (libbanana_scrape.so: the same, run by the menu for System > Box art and the game page)
+        env.add("BANANA_SCRAPE=" + new File(app.getApplicationInfo().nativeLibraryDir, "libbanana_scrape.so").getPath());
+        // the Chinese file name -> English title table it matches libretro's collections with (ui/assets/boxart-zh.tsv)
+        env.add("BANANA_BOXART_ZH=" + new File(root, "share/banana/boxart-zh.tsv").getPath());
+        // LinkSave (Network > LinkSave): the helper (libbanana_linksave.so), the CLI it runs per game
+        // (prebuilt/linksave's libbanana_linksave_bin.so) and its profiles (ui/assets/linksave)
+        env.add("BANANA_LINKSAVE=" + new File(app.getApplicationInfo().nativeLibraryDir, "libbanana_linksave.so").getPath());
+        env.add("BANANA_LINKSAVE_BIN=" + new File(app.getApplicationInfo().nativeLibraryDir, "libbanana_linksave_bin.so").getPath());
+        env.add("BANANA_LINKSAVE_PROFILES=" + new File(root, "share/banana/linksave").getPath());
+        // Syncthing (Network > Syncthing): the helper (libbanana_syncthing.so) and the Go daemon it runs
+        // (prebuilt/syncthing's libbanana_syncthing_bin.so), its home on the card (syncthing/config)
+        env.add("BANANA_SYNCTHING=" + new File(app.getApplicationInfo().nativeLibraryDir, "libbanana_syncthing.so").getPath());
+        env.add("BANANA_SYNCTHING_BIN=" + new File(app.getApplicationInfo().nativeLibraryDir, "libbanana_syncthing_bin.so").getPath());
+        env.add("BANANA_RUN=" + new File(root, "run/banana").getPath());
         env.add("HOME=" + app.getFilesDir().getPath());
         env.add("TMPDIR=" + app.getCacheDir().getPath());
         String[] args = {
@@ -85,6 +111,36 @@ public final class Core {
         Log.i(TAG, "core: roms " + roms + ", data " + data);
         nativeStart(root.getPath(), env.toArray(new String[0]), args);
         Hwd.listen();
+    }
+
+    /** Syncthing left on in Settings (settings.conf's syncthing = on, and its plugin on in System > Plugins,
+     * plugin.syncthing): banana-syncthing start, detached from the app (the daemon is a child of the app's uid:
+     * force-stop takes it down, and the next start brings it back) */
+    private static void syncthingResume() {
+        String conf = read(new File(data, "settings.conf"));
+        if (conf == null) return;
+        boolean on = false, feature = true;
+        for (String ln : conf.split("\n")) {
+            String t = ln.trim();
+            if (t.startsWith("#")) continue;
+            int eq = t.indexOf('=');
+            if (eq <= 0) continue;
+            String k = t.substring(0, eq).trim(), v = t.substring(eq + 1).trim();
+            if (k.equals("syncthing")) on = v.equals("on");
+            if (k.equals("plugin.syncthing")) feature = !v.equals("off");
+        }
+        if (!on || !feature) return;
+        try {
+            String nativeDir = app.getApplicationInfo().nativeLibraryDir;
+            ProcessBuilder pb = new ProcessBuilder(new File(nativeDir, "libbanana_syncthing.so").getPath(), "start");
+            pb.environment().put("BANANA_SYNCTHING_BIN", new File(nativeDir, "libbanana_syncthing_bin.so").getPath());
+            pb.environment().put("BANANA_RUN", new File(root, "run/banana").getPath());
+            pb.environment().put("BANANA_ROMS", roms.getPath());
+            pb.environment().put("BANANA_DATA", data.getPath());
+            pb.redirectErrorStream(true);
+            pb.redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null")));
+            pb.start().waitFor();
+        } catch (Exception e) { Log.w(TAG, "syncthing resume", e); }
     }
 
     /** the second display (the Thor's bottom screen), or null */

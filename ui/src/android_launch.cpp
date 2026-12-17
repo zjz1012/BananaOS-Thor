@@ -61,6 +61,8 @@ namespace banana
 				}
 				else if (k == "mime") cur->mime = v;
 				else if (k == "core") cur->core = v;
+				else if (k == "label") cur->label = v;
+				else if (k == "note") cur->note = v;
 				else if (k == "flags") cur->flags = words(v);
 				else if (k.compare(0, 6, "extra.") == 0 && k.size() > 6) cur->extras.emplace_back(k.substr(6), v);
 				else warn("unknown key \"" + k + "\"");

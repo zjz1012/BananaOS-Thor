@@ -135,6 +135,15 @@ namespace banana
 			{ "files_unwrap", "on", ENUM, ON_OFF, 0, 0 },
 			{ "files_hidden", "off", ENUM, ON_OFF, 0, 0 },
 			{ "core.gba", "gpsp", CORE, nullptr, 0, 0 },
+#ifdef __ANDROID__
+			// the Android launcher's optional features (Settings > System > Features, ui/src/plugins.h): off hides
+			// that feature's pages and stops what it runs
+			{ "plugin.homesync", "on", ENUM, ON_OFF, 0, 0 },
+			{ "plugin.scrape", "on", ENUM, ON_OFF, 0, 0 },
+			{ "plugin.linksave", "on", ENUM, ON_OFF, 0, 0 },
+			{ "plugin.syncthing", "on", ENUM, ON_OFF, 0, 0 },
+			{ "plugin.fileserver", "on", ENUM, ON_OFF, 0, 0 },
+#endif
 		};
 
 		const KeyDef* find(const std::string& key)

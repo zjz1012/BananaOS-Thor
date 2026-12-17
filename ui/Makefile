@@ -9,7 +9,7 @@ CXXFLAGS ?= -O2
 override CXXFLAGS += -std=c++17 -Wall -Wno-unused-function
 override LDLIBS += -lpthread
 
-SRC = src/main.cpp src/recorder.cpp src/lang.cpp src/soft.cpp src/kms.cpp src/panelfit.cpp src/colors.cpp src/input.cpp src/library.cpp src/sound.cpp src/splash.cpp src/arrival.cpp src/settings.cpp src/speaker_eq.cpp src/settings_pal.cpp src/settings_defaults.cpp src/wifi.cpp src/bluetooth.cpp src/zip.cpp src/zipdir.cpp src/carts.cpp src/cart3d.cpp src/theme.cpp src/pokemon.cpp src/pokemap.cpp src/gamecomp.cpp src/vkbd.cpp src/json.cpp src/expr.cpp src/layout.cpp src/fileops.cpp src/settings_files.cpp src/complink.cpp src/bcomp.c rnds/RndsRaster.cpp rnds/RndsUI.cpp src/settings_gamepanel.cpp src/settings_quick.cpp src/settings_pc.cpp src/settings_v3.cpp
+SRC = src/main.cpp src/recorder.cpp src/lang.cpp src/soft.cpp src/kms.cpp src/panelfit.cpp src/colors.cpp src/input.cpp src/library.cpp src/sound.cpp src/splash.cpp src/arrival.cpp src/settings.cpp src/speaker_eq.cpp src/settings_pal.cpp src/settings_defaults.cpp src/plugins.cpp src/glass.cpp src/wifi.cpp src/bluetooth.cpp src/zip.cpp src/zipdir.cpp src/carts.cpp src/cart3d.cpp src/theme.cpp src/pokemon.cpp src/pokemap.cpp src/gamecomp.cpp src/vkbd.cpp src/json.cpp src/expr.cpp src/layout.cpp src/fileops.cpp src/settings_files.cpp src/complink.cpp src/bcomp.c rnds/RndsRaster.cpp rnds/RndsUI.cpp src/settings_gamepanel.cpp src/settings_quick.cpp src/settings_pc.cpp src/settings_v3.cpp
 # (the DS Pokémon companion: the overlay BananaDS shows, its pages, the ROM reader, the guide data)
 SRC += src/bovl.c src/nds/overlay.cpp src/nds/pages.cpp src/nds/model.cpp src/nds/nitro.cpp src/nds/rom.cpp src/nds/townmap.cpp src/nds/guide.cpp src/nds/ram.cpp src/nds/logic.cpp src/nds/session.cpp src/nds/romfile.cpp src/gba/gen3live.cpp src/gba/host.cpp src/gba/panel.cpp src/gba/gen3rom.cpp src/gba/hacks.cpp src/gba/gen3map.cpp src/gba/expansion.cpp
 # (Bshare's pages: its helper, banana-bshare, does the network)
@@ -54,6 +54,15 @@ banana-scrape: src/scrape.cpp
 # home server sync (Settings > Network > Home server): Romhost and RomM, games, box art and saves
 banana-sync: src/sync.cpp src/sync_util.h src/json.cpp src/json.h
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ src/sync.cpp src/json.cpp -ldl
+
+# LinkSave's sync helper (Network > LinkSave): the add-on's sync script, running LinkSave's CLI (BANANA_LINKSAVE_BIN)
+banana-linksave: src/linksave.cpp
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ src/linksave.cpp
+
+# Syncthing's helper (Network > Syncthing): the add-on's start/stop scripts, running Syncthing's daemon
+# (BANANA_SYNCTHING_BIN)
+banana-syncthing: src/syncthing.cpp
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ src/syncthing.cpp
 
 # Bshare (the shelf's tile): files to and from phones and computers with LocalSend, run by banana-ui while Receive
 # is on or its page is open (settings_bshare.cpp)
@@ -133,7 +142,13 @@ install:
 	mkdir -p $(DESTDIR)/usr/share/banana/speaker-eq
 	cp -r assets/speaker-eq/. $(DESTDIR)/usr/share/banana/speaker-eq/
 	install -D -m 755 banana-scrape $(DESTDIR)/usr/bin/banana-scrape
+	# (Chinese ROM names -> libretro's English titles: banana-scrape's table)
+	install -D -m 644 assets/boxart-zh.tsv $(DESTDIR)/usr/share/banana/boxart-zh.tsv
 	install -D -m 755 banana-sync $(DESTDIR)/usr/bin/banana-sync
+	install -D -m 755 banana-linksave $(DESTDIR)/usr/bin/banana-linksave
+	mkdir -p $(DESTDIR)/usr/share/banana/linksave
+	cp -r assets/linksave/. $(DESTDIR)/usr/share/banana/linksave/
+	install -D -m 755 banana-syncthing $(DESTDIR)/usr/bin/banana-syncthing
 	install -D -m 755 banana-bshare $(DESTDIR)/usr/bin/banana-bshare
 	install -D -m 755 banana-fetch $(DESTDIR)/usr/bin/banana-fetch
 	# (Bshare's tile on the shelf: its one entry, systems.conf's [bshare])
@@ -153,7 +168,7 @@ install:
 	touch $(DESTDIR)/usr/share/banana/apps/files/Files.app
 
 clean:
-	rm -f banana-ui banana-leaseshim.so libasound_module_pcm_banana_eq.so banana-scrape banana-sync banana-bshare banana-fetch tests/pokemon-test tests/gamecomp-test tests/input-test tests/sheet-test tests/wav-test tests/eq-test tests/lang-raw-test tests/lang-test tests/complink-test tests/nds-pages-test tests/nds-rom-test tests/nds-rom-dump tests/nds-ram-test tests/nds-logic-test tests/nds-romfile-test tests/nds-townmap-test tests/gba-live-test tests/gba-pages-test tests/gba-rom-test tests/gba-items-gen tests/soft-base-test tests/gba-exp-test tests/gba-expitems-gen tests/gba-hidden-items
+	rm -f banana-ui banana-leaseshim.so libasound_module_pcm_banana_eq.so banana-scrape banana-sync banana-linksave banana-syncthing banana-bshare banana-fetch tests/pokemon-test tests/gamecomp-test tests/input-test tests/sheet-test tests/wav-test tests/eq-test tests/lang-raw-test tests/lang-test tests/complink-test tests/nds-pages-test tests/nds-rom-test tests/nds-rom-dump tests/nds-ram-test tests/nds-logic-test tests/nds-romfile-test tests/nds-townmap-test tests/gba-live-test tests/gba-pages-test tests/gba-rom-test tests/gba-items-gen tests/soft-base-test tests/gba-exp-test tests/gba-expitems-gen tests/gba-hidden-items
 
 .PHONY: host install clean
 

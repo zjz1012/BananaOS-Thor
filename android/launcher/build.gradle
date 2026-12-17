@@ -3,7 +3,7 @@
 // themes, the Thor's systems list, the launch table) are the APK's assets under root/, which the app unpacks to
 // <files>/root at its first start after an install or update (Core.java). See README.md.
 plugins {
-    id 'com.android.application' version '8.13.0'
+    id 'com.android.application' version '8.13.2'
 }
 
 def repo = file('../..')
@@ -12,7 +12,7 @@ def bananaVersion = new File(repo, 'VERSION').text.trim()
 android {
     namespace 'org.bananaos.launcher'
     compileSdk 35
-    ndkVersion '28.2.13676358'
+    ndkVersion '27.3.13750724'
 
     defaultConfig {
         applicationId 'org.bananaos.launcher'
@@ -23,9 +23,9 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
             cmake {
-                arguments '-DANDROID_STL=c++_static', "-DBANANA_REPO=${repo.absolutePath}"
+                arguments '-DANDROID_STL=c++_static', "-DBANANA_REPO=${repo.absolutePath.replace('\\', '/')}"
                 // (an offline build: -PfreetypeDir=<freetype's unpacked source>, else CMake downloads it)
-                if (project.hasProperty('freetypeDir')) arguments "-DBANANA_FREETYPE_DIR=${project.property('freetypeDir')}"
+                if (project.hasProperty('freetypeDir')) arguments "-DBANANA_FREETYPE_DIR=${project.property('freetypeDir').toString().replace('\\', '/')}"
             }
         }
     }
@@ -33,7 +33,7 @@ android {
     externalNativeBuild {
         cmake {
             path 'native/CMakeLists.txt'
-            version '3.31.6'
+            version '3.31.1'
         }
     }
 
@@ -48,11 +48,17 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // (the libraries stay in the APK uncompressed: the core needs none of them unpacked)
-    packaging { jniLibs { useLegacyPackaging false } }
+    // (the libraries are unpacked into lib/arm64: the core runs from the APK, but libbanana_sync.so is a program the
+    // app executes as its own process, which Android only allows from an extracted library)
+    packaging { jniLibs { useLegacyPackaging true } }
 
     sourceSets {
-        main { assets.srcDirs += layout.buildDirectory.dir('generated/banana-assets') }
+        main {
+            assets.srcDirs += layout.buildDirectory.dir('generated/banana-assets')
+            // (LinkSave's arm64 CLI, prebuilt/build-linksave.sh: lib/arm64/libbanana_linksave_bin.so; Syncthing's arm64
+            // Go daemon, prebuilt/build-syncthing.sh: lib/arm64/libbanana_syncthing_bin.so)
+            jniLibs.srcDirs += ['prebuilt/linksave', 'prebuilt/syncthing']
+        }
     }
 }
 
@@ -65,6 +71,10 @@ def bananaAssets = tasks.register('bananaAssets', Sync) {
     from(new File(repo, 'ui/assets/banana')) { into 'share/banana/banana' }
     from(new File(repo, 'ui/assets/lang')) { into 'share/banana/lang' }
     from(new File(repo, 'ui/assets/speaker-eq')) { into 'share/banana/speaker-eq' }
+    // (Chinese ROM names -> libretro's English titles: banana-scrape's table, Core.java's BANANA_BOXART_ZH)
+    from(new File(repo, 'ui/assets/boxart-zh.tsv')) { into 'share/banana' }
+    // (LinkSave's profiles: flat, gba, nds; Core.java's BANANA_LINKSAVE_PROFILES)
+    from(new File(repo, 'ui/assets/linksave')) { into 'share/banana/linksave' }
     from(new File(repo, 'system/rootfs/usr/share/banana/themes')) { into 'share/banana/themes' }
     from(new File(repo, 'system/rootfs/etc/banana')) {
         include 'settings.conf', 'bananad.conf', 'credits.txt', 'stage', 'README.txt'

@@ -80,6 +80,9 @@ int main(int argc, char** argv)
 	{
 		for (auto& w : real.warnings) printf("     warning: %s\n", w.c_str());
 		check(real.warnings.empty(), "android/system/launch.conf reads with no warnings");
+		const Entry* duck = real.find("psx", "duckstation");
+		check(duck && duck->label == "DuckStation" && has(intentSpec(*duck, "/r/game.chd", ""), "extra.bootPath=%ROMURI%"),
+			"a variant's label (DuckStation) and its extra");
 		std::string out = tmp + "systems.conf";
 		check(filterSystems(real, repo + "/buildroot/board/thor/systems.conf", out), "systems.conf filtered");
 		FILE* sf = fopen(out.c_str(), "r");

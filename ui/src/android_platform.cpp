@@ -187,7 +187,7 @@ namespace banana
 		static const std::set<std::string> TOOLS = {
 			"volume", "backlight", "handheld", "sysstat", "wifi", "bluetooth", "banana-perf", "timezone",
 			// (TODO(android), each answered 127 for now: see android/launcher/README.md, "Stubbed")
-			"update", "steam", "pc-games", "rocknix-options", "nds-reset", "ra-reset", "ssh", "share", "sd2", "boot-log",
+			"update", "steam", "pc-games", "rocknix-options", "nds-reset", "ra-reset", "ssh", "sd2", "boot-log",
 			"saves-flat", "data-layout", "data-link", "tune", "panel-tune", "one-panel", "usb-debug", "sound-server",
 		};
 
@@ -253,6 +253,13 @@ namespace banana
 			if (t == "wifi") return p.wifi(args, out);
 			if (t == "bluetooth") return p.bluetooth(args, out);
 			if (t == "timezone") return p.setTimeZone(verb) ? 0 : 1;
+			if (t == "share")
+			{
+				// Settings > Network > File sharing on Android: the app's own HTTP file server (FileServer.java) in
+				// place of the Linux image's SMB share; share up | down | restart
+				if (verb == "up" || verb == "down" || verb == "restart") { int st = 1; android::javaCall({ "fileserver", verb }, &st); return st == 0 ? 0 : 1; }
+				return 2;
+			}
 			todo(t, argv);
 			return 127;
 		}

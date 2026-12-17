@@ -35,7 +35,7 @@
         android:icon="@drawable/icon"
         android:theme="@style/Banana"
         android:persistent="true"
-        android:extractNativeLibs="false"
+        android:extractNativeLibs="true"
         android:hasFragileUserData="false">
 
         <activity

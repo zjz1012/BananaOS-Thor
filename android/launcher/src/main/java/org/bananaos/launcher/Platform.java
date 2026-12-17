@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
@@ -16,6 +17,7 @@ import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.net.wifi.ScanResult;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiInfo;
@@ -102,6 +104,10 @@ public final class Platform {
                 case "wifi": return wifi(a);
                 case "bluetooth": return bluetooth(a);
                 case "timezone": return timezone(a);
+                case "openapp": return openapp(a);
+                case "openurl": return openurl(a);
+                case "pkg": return pkg(a);
+                case "fileserver": return FileServer.control(a.length > 1 ? a[1] : "");
             }
             return "127\n";
         } catch (Exception e) {
@@ -111,6 +117,17 @@ public final class Platform {
     }
 
     private static String ok(String out) { return "0\n" + out; }
+
+    // ---- pkg: which of the packages are installed (one line each: 1 or 0), for Settings > Other systems > Emulators ----
+    private static String pkg(String[] a) {
+        PackageManager pm = app.getPackageManager();
+        StringBuilder b = new StringBuilder();
+        for (int i = 1; i < a.length; i++) {
+            try { pm.getPackageInfo(a[i], 0); b.append("1\n"); }
+            catch (Exception e) { b.append("0\n"); }
+        }
+        return ok(b.toString());
+    }
 
     // ---- volume: the media stream's level in percent ----
     private static String volume(String[] a) {
@@ -193,6 +210,27 @@ public final class Platform {
         LinkProperties lp = cm.getLinkProperties(cm.getActiveNetwork());
         if (lp != null) for (LinkAddress la : lp.getLinkAddresses()) if (la.getAddress() instanceof Inet4Address) return la.getAddress().getHostAddress();
         return "";
+    }
+
+    // ---- openapp: another app (an emulator's own settings page, from Settings > Home server > Emulator saves) ----
+    private static String openapp(String[] a) {
+        if (a.length < 2) return "2\n";
+        Intent i = app.getPackageManager().getLaunchIntentForPackage(a[1]);
+        if (i == null) return "1\n";
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Core.ui.post(() -> app.startActivity(i));
+        return ok("");
+    }
+
+    // ---- openurl: a web page in the browser (Settings > Network > Syncthing's Web page row) ----
+    private static String openurl(String[] a) {
+        if (a.length < 2) return "2\n";
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(a[1]));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Core.ui.post(() -> {
+            try { app.startActivity(i); } catch (Exception e) { Log.w(Core.TAG, "openurl " + a[1], e); }
+        });
+        return ok("");
     }
 
     /** the network Settings put first in banana/wifi.conf joined: the system's Wi-Fi as a privileged app may (the

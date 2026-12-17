@@ -26,6 +26,7 @@ import android.view.WindowManager;
 public class HomeActivity extends Activity {
     static HomeActivity current;
     private boolean stopped = true;
+    private boolean cameByHome;	// (the last onNewIntent was a Home press: the resume that follows is the menu coming over the game)
 
     @Override
     protected void onCreate(Bundle b) {
@@ -73,22 +74,35 @@ public class HomeActivity extends Activity {
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        // HOME again while the menu was already in front (paused for the intent, never stopped): back to the game
-        if (Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_HOME) && !stopped && Games.running())
-            Games.backToGame(this);
+        Log.i(Core.TAG, "HomeActivity.onNewIntent " + i + " stopped=" + stopped + " running=" + Games.running());
+        // HOME again while the menu was already in front (no stop in between): back to the game. "stopped" clears in
+        // onResume, not onStart: Android 16 calls onStart before onNewIntent when the activity comes back from behind
+        // a game, and onStart clearing it was what sent every first HOME press straight back into the game.
+        if (Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_HOME)) {
+            cameByHome = true;	// (also when already in front: the onResume below it must not read this as the game ended)
+            if (!stopped && Games.running()) Games.backToGame(this);
+        }
     }
 
-    @Override protected void onStart() { super.onStart(); stopped = false; current = this; }
+    @Override protected void onStart() { super.onStart(); current = this; Log.i(Core.TAG, "HomeActivity.onStart"); }
 
     @Override
     protected void onResume() {
         super.onResume();
+        stopped = false;
+        final boolean byHome = cameByHome;
+        cameByHome = false;
+        Log.i(Core.TAG, "HomeActivity.onResume stopped=" + stopped + " byHome=" + byHome);
         immersive();
         startBottom();
         Games.launcherBack();
+        // (no Home press brought the menu up: the game's task ended by itself, so it isn't running behind any more)
+        if (!byHome) Games.ended();
     }
 
-    @Override protected void onStop() { super.onStop(); stopped = true; }
+    @Override protected void onPause() { super.onPause(); Log.i(Core.TAG, "HomeActivity.onPause"); }
+
+    @Override protected void onStop() { super.onStop(); stopped = true; Log.i(Core.TAG, "HomeActivity.onStop"); }
 
     @Override protected void onDestroy() { if (current == this) current = null; super.onDestroy(); }
 

@@ -6,10 +6,17 @@
 #include "lang.h"
 #include "settings_defaults.h"
 #include "theme.h"
+#include "glass.h"
 #include "vkbd.h"
 #include "json.h"
 #include "gba/host.h"
 #include "nds/pages.h"
+#include "save_norm.h"
+#include "plugins.h"
+#ifdef __ANDROID__
+#include "android_host.h"
+#include "android_launch.h"
+#endif
 #include <fcntl.h>
 #include <sys/file.h>
 #include <algorithm>
@@ -140,11 +147,12 @@ namespace banana
 		return readLine("/etc/banana/board");
 	}
 
-	// the RG DS family: rgds, rgds-plus, and the universal card (one image for both)
+	// the RG DS family: rgds, rgds-plus, and the universal card (one image for both); dds is the Anbernic DDS running
+	// the Android launcher, a DS-style dual screen too (no Linux tools on it, so the same exclusions apply)
 	static bool rgdsBoard_()
 	{
 		const std::string b = board_();
-		return b.compare(0, 4, "rgds") == 0 || b == "universal";
+		return b.compare(0, 4, "rgds") == 0 || b == "dds" || b == "universal";
 	}
 
 	// a program in the background, not waited for (Wi-Fi coming up takes seconds)
@@ -322,14 +330,23 @@ namespace banana
 				"|" + f.setTop + "|" + std::to_string(f.setLeft) + "|" + f.setIcons + "|" + f.setPick + "|" + f.setHints + "|" + f.setHeader + "|" + f.bodyFont + "|" + f.setLayout + "|" + f.setGlyphs + "|" + f.setTexture + "|" + std::to_string(rnds::accentInk);
 			for (float v : f.plateMix) look += "|" + std::to_string(v);
 			for (float v : f.stateMix) look += "|" + std::to_string(v);
+			look += "|g" + std::to_string(glassLook.blur) + "," + std::to_string(glassLook.pane) + "," + std::to_string(glassLook.edge) + "," + glassLook.frostTop + "," + glassLook.frostBottom + (f.switches ? "|s" : "|-");
 			struct stat st;
 			std::string tp = themePath(value);
 			if (!tp.empty() && stat(tp.c_str(), &st) == 0) look += "|" + std::to_string((long long)st.st_mtim.tv_sec) + "." + std::to_string(st.st_mtim.tv_nsec);
 		}
 		// (and now and then anyway: texts that came and went, a clock's minutes, a scan's networks, would pile up)
-		if (look != drawnLook || cache.size() > 1000) { cache.clear(); cacheBytes = 0; drawnLook = look; }	// (also for a new accent: the boxes are drawn again)
-		// the Carts theme writes in Inter (a clean typeface), the others in the theme's Pixelify Sans
-		bool clean = v == "carts" && !fontDir.empty();
+		if (look != drawnLook || cache.size() > 1000)	// (also for a new accent: the boxes are drawn again)
+		{
+			// a Glass theme new here (the boot, or just picked): its frosted pictures made now, beside the menu
+			if (look != drawnLook && glassLook.blur > 0)
+				glassPrewarm((int)std::lround(X(640)), (int)std::lround(X(480)), (int)std::lround(X(glassLook.blur)));
+			cache.clear(); cacheBytes = 0; drawnLook = look;
+		}
+		// the Carts and Glass themes write in Inter (a clean typeface), the others in the theme's Pixelify Sans. A theme
+		// with panels ("settings.glass") and fonts of its own (Plaza's Nunito) writes in those
+		bool clean = (v == "carts" || glassLook.blur > 0) && !fontDir.empty() &&
+			!(glassLook.blur > 0 && !rnds::themeFiles.fontRegular.empty() && !rnds::themeFiles.fontMedium.empty());
 		std::string fonts = clean ? "carts" : rnds::themeFiles.fontRegular + "|" + rnds::themeFiles.fontMedium;
 		if (clean != cleanFonts || !R || fonts != fontsLoaded)
 		{
@@ -550,6 +567,44 @@ namespace banana
 		return sig;
 	}
 
+#ifdef __ANDROID__
+	// ---- Android's emulators (android_launch.h, android/system/launch.conf) for Settings > Other systems > Emulators
+	// which of the packages are installed (Platform.call's pkg: one line each, 1 or 0), all in one call
+	static void androidInstalled(const std::vector<std::string>& pkgs, std::map<std::string, bool>& out)
+	{
+		out.clear();
+		if (pkgs.empty()) return;
+		std::vector<std::string> a{ "pkg" };
+		a.insert(a.end(), pkgs.begin(), pkgs.end());
+		int st = 1;
+		std::string r = android::javaCall(a, &st);
+		if (st != 0) return;
+		std::istringstream in(r);
+		for (const std::string& p : pkgs)
+		{
+			std::string l;
+			if (!std::getline(in, l)) break;
+			out[p] = trim(l) == "1";
+		}
+	}
+	// the systems list's sections in shelf order: id and name (the emulator rows' labels)
+	static std::vector<std::pair<std::string, std::string>> systemsNames(const std::string& systemsConf)
+	{
+		std::vector<std::pair<std::string, std::string>> out;
+		std::ifstream f(systemsConf);
+		std::string ln, id;
+		while (std::getline(f, ln))
+		{
+			std::string l = trim(ln);
+			if (l.empty() || l[0] == '#') continue;
+			if (l[0] == '[') { id = trim(l.substr(1, l.find(']') - 1)); out.emplace_back(id, id); continue; }
+			size_t eq = l.find('=');
+			if (eq != std::string::npos && !id.empty() && trim(l.substr(0, eq)) == "name") out.back().second = trim(l.substr(eq + 1));
+		}
+		return out;
+	}
+#endif
+
 	// the top and bottom panels' backlights: the RG DS's, or the hardware profile's (/etc/banana/hw.conf through rcS:
 	// BANANA_BACKLIGHT_TOP and _BOTTOM)
 	static const char* backlightName(int i)
@@ -725,6 +780,8 @@ namespace banana
 		// then a page for each emulator's own settings, in that emulator's files, both whichever is chosen (to set one up
 		// before switching to it). Both draw the DS's 3D with SuperDrastic's Gengis Engine, always (run-drastic, run-bananads).
 		const char* N = "Nintendo DS";
+#ifndef __ANDROID__
+		// (on Android the DS emulator is launch.nds: Other systems > Emulators, android/system/launch.conf's [nds])
 		if (board_() == "thor")
 		{
 			// (the AYN Thor: ROCKNIX's DS emulators and BananaDS; run-rocknix starts the one chosen here)
@@ -739,6 +796,7 @@ namespace banana
 				menu, "nds_emulator", { "SuperDrastic", "BananaDS" }, { "superdrastic", "bananads" });
 			items.back().hints = { "DraStic: the fastest. Its own settings are on its page below.", "Banana's own, built on melonDS: the most accurate. Its own settings are on its page below." };
 		}
+#endif
 		add(N, "nds", "Quick resume", "What quitting a game does.",
 			menu, "quick_resume", { "Off", "On" }, { "off", "on" });
 		items.back().hints = { "Quitting ends the game. Next time it starts from its title screen.", "Quitting keeps your place, even through a shutdown. Next time the game carries on from there." };
@@ -922,6 +980,45 @@ namespace banana
 					: "The emulator (RetroArch core) for this system's games: the first is BananaOS's own. Cores downloaded with RetroArch's Core Downloader (its Online Updater) are listed here too.";
 				add(EM, "gamepad", sys.label, help, menu, (std::string("core.") + sys.id).c_str(), names, values);
 			}
+#ifdef __ANDROID__
+			// the Android emulators: a row for each system with more than one installed, the launch table's [<id>]
+			// (the default, value "") and [<id>.<variant>] (settings.conf's launch.<id> = <variant>, read at launch)
+			{
+				launch::Table t;
+				t.loadAll("/etc/banana/launch.conf", data + "/launch.conf");
+				struct Emu { std::string variant, label, note, pkg; };
+				std::map<std::string, std::vector<Emu>> byId;
+				std::vector<std::string> pkgs;
+				for (const auto& kv : t.all())
+				{
+					const launch::Entry& e = kv.second;
+					if (e.package == "none" || e.package.compare(0, 7, "banana:") == 0) continue;
+					size_t dot = kv.first.find('.');
+					const std::string sys = dot == std::string::npos ? kv.first : kv.first.substr(0, dot);
+					const std::string var = dot == std::string::npos ? "" : kv.first.substr(dot + 1);
+					byId[sys].push_back({ var, e.label.empty() ? e.package : e.label, e.note, e.package });
+					pkgs.push_back(e.package);
+				}
+				std::map<std::string, bool> inst;
+				androidInstalled(pkgs, inst);
+				for (const auto& sy : systemsNames(systemsConf))
+				{
+					auto it = byId.find(sy.first);
+					if (it == byId.end()) continue;
+					std::vector<std::string> names, values, notes;
+					for (const auto& e : it->second)
+					{
+						auto in = inst.find(e.pkg);
+						if (in != inst.end() && !in->second) continue;	// (not installed: not offered)
+						names.push_back(e.label); values.push_back(e.variant); notes.push_back(e.note);
+					}
+					if (names.size() < 2) continue;
+					add(EM, "gamepad", sy.second.c_str(), "Which emulator plays this system's games: the launcher starts the one chosen here.",
+						menu, ("launch." + sy.first).c_str(), names, values);
+					items.back().hints = notes;
+				}
+			}
+#endif
 			if (items.size() > before)
 				add(O, "gamepad", "Emulators", "Which emulator each system uses, where there is more than one.", "", "ra_cores", {}, {}, Item::PAGE);
 		}
@@ -934,7 +1031,19 @@ namespace banana
 		items.back().hints = { "Wi-Fi on. A on Networks joins one.", "Wi-Fi off. Saves battery." };
 		add(W, "phone", "Network", "The networks around: A on one joins it, with a password typed on the keyboard here (or by touch).", "", "network", {}, {}, Item::PAGE);
 		add(W, "phone", "Bluetooth", "Controllers, headphones and speakers.", "", "net_bt", {}, {}, Item::PAGE);
+#ifdef __ANDROID__
+		// (each behind its feature: Settings > System > Plugins, plugins.h)
+		if (plugins::on(data, "fileserver"))
+			add(W, "phone", "File sharing", "The card on your network: file sharing on or off, its login and name and password.", "", "net_share", {}, {}, Item::PAGE);
+		// the LinkSave page (Network > LinkSave): WebDAV save sync, the helper banana-linksave (ui/src/linksave.cpp)
+		if (plugins::on(data, "linksave"))
+			add(W, "phone", "LinkSave", "Syncs game saves (not save states) both ways with a WebDAV folder on a computer, a NAS or Nextcloud: Sync now does it; Upload and Download settle a save changed on both sides.", "", "ls_page", {}, {}, Item::PAGE);
+		// the Syncthing page (Network > Syncthing): the daemon (libbanana_syncthing_bin.so) started by banana-syncthing (ui/src/syncthing.cpp)
+		if (plugins::on(data, "syncthing"))
+			add(W, "phone", "Syncthing", "Saves synced both ways with a computer or another handheld running Syncthing. On keeps it running in the background; its web page pairs devices and add folders.", "", "st_page", {}, {}, Item::PAGE);
+#else
 		add(W, "phone", "File sharing", "The card on your network: file sharing on or off, its login and name and password, and SSH.", "", "net_share", {}, {}, Item::PAGE);
+#endif
 		// the Bluetooth page (Network > Bluetooth)
 		{
 			const char* BT = "Bluetooth";
@@ -947,19 +1056,33 @@ namespace banana
 			items.back().hints = { "The sound as close to the picture as Bluetooth gets: for games.", "The best sound the headphones have, a little later and a little more battery." };
 		}
 		// the File sharing page (Network > File sharing), SSH with it
+		if (plugins::on(data, "fileserver"))
 		{
 			const char* FS = "File sharing";
+#ifdef __ANDROID__
+			// (the app's own HTTP file server in place of SMB: see android/launcher/FileServer.java)
+			add(FS, "phone", "File sharing", "The card on your network as a web page: browse, download and upload files from a computer's browser.", menu, "share", { "Off", "On" }, { "off", "on" });
+			items.back().hints = { "Not shared.", "A browser opens http://<address>:8080/." };
+#else
 			add(FS, "phone", "File sharing", "The card as a shared folder on your network, over Wi-Fi.", menu, "share", { "Off", "On" }, { "off", "on" });
 			items.back().hints = { "Not shared.", "A computer opens it as \\\\<address>\\banana." };
+#endif
 			add(FS, "phone", "Sharing login", "Who can open the shared card.",
 				menu, "share_login", { "Name and password", "Guest" }, { "password", "guest" });
+#ifdef __ANDROID__
+			items.back().hints = { "The name and password below. A browser asks for them.", "Anyone on the network. Only on a network you trust." };
+#else
 			items.back().hints = { "The name and password below. Windows needs one.", "Anyone on the network. Only on a network you trust." };
+#endif
 			add(FS, "phone", "Sharing name and password", "", "", "share_account", {}, {}, Item::PAGE);
+#ifndef __ANDROID__
 			add(FS, "phone", "SSH", "A shell on the handheld from a computer, over Wi-Fi.", menu, "ssh", { "Off", "On" }, { "off", "on" });
 			items.back().hints = { "Off.", "On: ssh root@<address>." };
+#endif
 		}
-		add(W, "phone", "Home server", "Your games, box art and saves from a server at home: Romhost or RomM.",
-			"", "homesync", {}, {}, Item::PAGE);
+		if (plugins::on(data, "homesync"))
+			add(W, "phone", "Home server", "Your games, box art and saves from a server at home: Romhost or RomM.",
+				"", "homesync", {}, {}, Item::PAGE);
 		const char* S = "System";
 		{
 			// the languages there are files for, each in its own name; the help names who translated them
@@ -987,7 +1110,17 @@ namespace banana
 				menu, "timezone", names, tzs);
 		}
 		add(S, "gear", "Updates", "New versions of Banana: checking, installing, and going back.", "", "sys_updates", {}, {}, Item::PAGE);
-		add(S, "picture", "Box art", "Covers, title screens, genres and years for your games: fetching them, and where they come from.", "", "sys_boxart", {}, {}, Item::PAGE);
+		// the Features page (System > Features): Banana's optional features as plugins (plugins.h): a row each, on or
+		// off; off hides that feature's pages and stops what it runs
+		if (!plugins::all().empty())
+		{
+			const char* FE = "Plugins";
+			for (const auto& f : plugins::all())
+				add(FE, "gear", f.name, f.help, menu, plugins::key(f.id).c_str(), { "On", "Off" }, { "on", "off" });
+			add(S, "gear", "Plugins", "Turn Banana's optional plugins on or off: sync, box art, file sharing. A plugin that is off keeps its pages out of Settings and runs nothing.", "", "plugins", {}, {}, Item::PAGE);
+		}
+		if (plugins::on(data, "scrape"))
+			add(S, "picture", "Box art", "Covers, title screens, genres and years for your games: fetching them, and where they come from.", "", "sys_boxart", {}, {}, Item::PAGE);
 		// the Updates page (System > Updates)
 		{
 			const char* UP = "Updates";
@@ -1001,10 +1134,15 @@ namespace banana
 			add(UP, "gear", "Previous version", "Restarts into the other slot: the version that ran before the last update. Press A twice.", "", "switch", { "" }, { "" }, Item::ACTION);
 		}
 		// the Box art page (System > Box art)
+		if (plugins::on(data, "scrape"))
 		{
 			const char* BA = "Box art";
 			add(BA, "picture", "Box art", "Covers, title screens, genres and years for your games, from libretro. Wi-Fi needed.",
 				"", "scrape", {}, {}, Item::PAGE);
+#ifdef __ANDROID__
+			add(BA, "picture", "Chinese titles", "Games with Chinese file names are matched through a built-in table of about 19,000 titles (DS, NES, SNES, GBA, GB, Mega Drive, PlayStation, N64): the English name is looked up and its cover fetched. Original covers only (Japanese, American or European); a fan translation's own art isn't in the collections. Nothing to type.",
+				"", "boxart_zh", {}, {}, Item::INFO);
+#endif
 			add(BA, "picture", "Box art from", "Where covers come from.",
 				menu, "boxart_source", { "libretro", "libretro + Twilight", "Twilight first" }, { "libretro", "both", "twilight" });
 			items.back().hints = { "libretro's collections.", "libretro, then TwilightBoxart for the covers it lacks.", "TwilightBoxart first, where it has them." };
@@ -1139,7 +1277,9 @@ namespace banana
 		add(PW, "moon", "Sleep", "Puts the handheld to sleep, as a press of the power button does. Your game pauses. Press A twice.", "", "sleep", { "" }, { "" }, Item::ACTION);
 		add(PW, "gear", "Restart", "Restarts the handheld. Press A twice.", "", "reboot", { "" }, { "" }, Item::ACTION);
 		add(PW, "gear", "Shut down", "Turns the handheld off. Press A twice. (Or hold the power button.)", "", "poweroff", { "" }, { "" }, Item::ACTION);
-		// the Home server page (Network > Home server)
+		// the Home server page (Network > Home server), behind its feature
+		if (plugins::on(data, "homesync"))
+		{
 		const char* HS = "Home server";
 		add(HS, "phone", "Server", "", "", "hs_server", {}, {}, Item::PAGE);
 		add(HS, "phone", "Sync now", "Copies the server's games to the card and syncs saves both ways. Your own files stay.",
@@ -1156,6 +1296,11 @@ namespace banana
 		add(HS, "phone", "Save states", "Whether save states sync too.",
 			menu, "homesync_states", { "Off", "On" }, { "off", "on" });
 		items.back().hints = { "Only the games' own saves.", "Save states too (RomM). Quick-resume states never sync." };
+#ifdef __ANDROID__
+		// where the Android emulators keep their saves on the card, and what Banana keeps in step with saves/ (save_norm.cpp)
+		add(HS, "phone", "Emulator saves", "Where each emulator on this handheld keeps its saves, and how Banana keeps them in step with saves/ (the home server syncs that): RetroArch, DraStic, melonDS and PPSSPP are brought together; AetherSX2, DuckStation and Azahar aren't.",
+			"", "hs_saves", {}, {}, Item::PAGE);
+#endif
 		add(HS, "phone", "Auto sync", "When syncing happens by itself.",
 			menu, "homesync_auto", { "Off", "Leaving a game", "And on Wi-Fi" }, { "off", "quit", "both" });
 		items.back().hints = { "Only when you choose Sync now.", "After you leave a game.", "After a game, and when Wi-Fi connects." };
@@ -1174,6 +1319,61 @@ namespace banana
 				{ "nes", "NES" }, { "snes", "Super Nintendo" }, { "megadrive", "Mega Drive" }, { "c64", "Commodore 64" }, { "zxspectrum", "ZX Spectrum" }, { "psx", "PlayStation" }, { "n64", "Nintendo 64" }, { "gameandwatch", "Game & Watch" } };
 			for (auto& s : sy) add(HSS, "phone", s.name, "Sync: its games and saves sync with the home server. Skip: they stay as they are on this handheld.", menu, (std::string("homesync.") + s.id).c_str(), { "Sync", "Skip" }, { "on", "off" });
 		}
+		}
+#ifdef __ANDROID__
+		if (plugins::on(data, "homesync"))
+		{
+			const char* ES = "Emulator saves";
+			add(ES, "phone", "Tidy saves now", "Brings the emulators' saves on the card into saves/ and states/ now: RetroArch's core folders flattened, DraStic's and melonDS's Nintendo DS saves shared, PPSSPP's saves copied. Press A twice.",
+				"", "saves_tidy", {}, {}, Item::ACTION);
+			add(ES, "phone", "RetroArch", "Its saves and save states: RetroArch/saves and RetroArch/states are copied to saves/ and states/ (a core's folder flattened), and saves/ is copied back into the cores' folders, where the home server sync finds them. Nothing to set up.",
+				"", "saves_retroarch", {}, {}, Item::INFO);
+			add(ES, "phone", "DraStic", "Its .dsv saves in DraStic/backup are shared with melonDS through saves/nds/<game>.sav (the newest wins, older copies kept in banana/save-backup). Nothing to set up.",
+				"", "saves_drastic", {}, {}, Item::INFO);
+			add(ES, "phone", "melonDS", "A opens melonDS. Its saves are kept beside the ROMs in roms/nds (Store in ROM directory) and shared with DraStic through saves/nds. If its saves don't show up: Settings > Save files, keep Store in ROM directory on or set Save file directory to the card's roms/nds folder.",
+				"", "saves_melonds", {}, {}, Item::PAGE);
+			add(ES, "phone", "PPSSPP", "A opens PPSSPP. Android won't let Banana read PPSSPP's own folder, so set PPSSPP's Memory Stick folder to the card's PSP folder: Settings > System > PSP Memory Stick > Memory Stick folder, and pick the PSP folder on the card (not one in Android/data). Then its SAVEDATA and PPSSPP_STATE are copied to saves/psp and states/psp.",
+				"", "saves_ppsspp", {}, {}, Item::PAGE);
+			add(ES, "phone", "AetherSX2", "Not synced: its memory cards live in Android/data/xyz.aethersx2.android, which Android doesn't let Banana read or write. A card can be exported or imported by hand in AetherSX2's Memory Card settings.",
+				"", "saves_aethersx2", {}, {}, Item::INFO);
+			add(ES, "phone", "DuckStation", "Not synced: its memory cards and save states live in Android/data/com.github.stenzek.duckstation, which Android doesn't let Banana read or write. DuckStation's Transfer Data (Export and Import) moves them by hand.",
+				"", "saves_duckstation", {}, {}, Item::INFO);
+			add(ES, "phone", "Azahar", "Not synced: its 3DS saves are in Azahar_User_Folder on the card, in its own layout, which the home server sync doesn't read yet.",
+				"", "saves_azahar", {}, {}, Item::INFO);
+		}
+		// the LinkSave page (Network > LinkSave): LinkSave's CLI (luguiyi/LinkSave) over the card's saves, one run per
+		// game by banana-linksave (ui/src/linksave.cpp); WebDAV address and account are written to
+		// linksave/Config/config.toml through `linksave config set`, the password kept in banana/accounts.conf
+		if (plugins::on(data, "linksave"))
+		{
+			const char* LS = "LinkSave";
+			add(LS, "phone", "Sync now", "Syncs every game's save with the WebDAV server, both ways: a save changed on one side goes to the other. A save changed on both sides stops the sync, and Upload or Download settles it. Wi-Fi needed.",
+				"", "ls_sync", {}, {}, Item::PAGE);
+			add(LS, "phone", "Upload", "Settles saves changed on both sides with the card's copy: the server gets the card's save. Other saves sync both ways as usual. Press A twice.",
+				"", "ls_upload", { "" }, { "" }, Item::ACTION);
+			add(LS, "phone", "Download", "Settles saves changed on both sides with the server's copy: the card gets the server's save. Other saves sync both ways as usual, and a save the card doesn't have yet comes down. Press A twice.",
+				"", "ls_download", { "" }, { "" }, Item::ACTION);
+			add(LS, "phone", "WebDAV address", "The WebDAV folder's address, starting with http:// or https://: for Nextcloud, https://server/remote.php/dav/files/<name>; a NAS shows its WebDAV address. A opens the keyboard.",
+				"", "ls_url", {}, {}, Item::PAGE);
+			add(LS, "phone", "User name", "The WebDAV account's name; empty for a server that needs none. A opens the keyboard, then the password.",
+				"", "ls_user", {}, {}, Item::PAGE);
+			add(LS, "phone", "Password", "The WebDAV account's password. It is kept in banana/accounts.conf on the card and handed to LinkSave only while it runs. A opens the keyboard.",
+				"", "ls_pass", {}, {}, Item::PAGE);
+		}
+		// the Syncthing page (Network > Syncthing): Syncthing (v2, the Go daemon built for Android as
+		// libbanana_syncthing_bin.so) on the card, started and stopped by banana-syncthing (ui/src/syncthing.cpp); its
+		// home is syncthing/config on the card, its log syncthing/syncthing.log, the web page http://<ip>:8384/
+		if (plugins::on(data, "syncthing"))
+		{
+			const char* ST = "Syncthing";
+			add(ST, "phone", "Syncthing", "Saves synced both ways with a computer or another handheld running Syncthing. On runs it in the background: pair devices and add the card's saves folder on its web page. Off stops it.",
+				menu, "syncthing", { "Off", "On" }, { "off", "on" });
+			add(ST, "phone", "Device ID", "This handheld's Syncthing ID: type it in on the other device (Add Remote Device) to pair them. The same ID is on the web page.",
+				"", "st_id", {}, {}, Item::INFO);
+			add(ST, "phone", "Web page", "Syncthing's page in a browser on the same Wi-Fi: pair devices, add folders (the card's saves folder is /storage/emulated/0/saves) and see what synced. A opens the browser here.",
+				"", "st_web", {}, {}, Item::PAGE);
+		}
+#endif
 		addShelfRows();
 		// the sections in the order they first come, those with a tile first (the grid is the first groups) and each
 		// section's rows together: a subpage's rows are added beside the row that opens it, wherever that is
@@ -1184,9 +1384,9 @@ namespace banana
 			{ "Nintendo DS", { "Emulator", "Widescreen", "Buttons", "SuperDrastic", "BananaDS", "Quick resume", "DS language", "DS name", "Thor name" } },
 			{ "Other systems", { "Buttons", "Picture & sound", "Quick resume", "Screen", "Second screen", "Emulators", "Frontend", "RetroAchievements", "Reset RetroArch" } },
 			{ "Display & sound", { "Volume", "Speaker EQ", "Top brightness", "Bottom brightness", "Theme", "Accent colour", "Screensaver", "Shown systems", "Menu sounds", "Screen colours", "Menu look", "Text on accent" } },
-			{ "Network", { "Wi-Fi", "Network", "Bluetooth", "Home server", "File sharing" } },
+			{ "Network", { "Wi-Fi", "Network", "Bluetooth", "Home server", "File sharing", "LinkSave", "Syncthing" } },
 			{ "Sleep & power", { "Sleep when idle", "Closing the lid", "Dim when idle", "Power off after sleeping", "LEDs", "Waking up" } },
-			{ "System", { "Updates", "Language", "Time zone", "Box art", "Accounts", "Hotkeys", "About", "Credits", "First-time setup", "Reset system settings", "Reset emulator settings" } },
+			{ "System", { "Updates", "Language", "Time zone", "Plugins", "Box art", "Accounts", "Hotkeys", "About", "Credits", "First-time setup", "Reset system settings", "Reset emulator settings" } },
 			{ "SuperDrastic", { "Shader", "3D resolution", "CPU clock", "Frame pacing", "Threaded 3D", "Microphone", "Low latency (experimental)", "Hotkeys", "Reset buttons", "Reset DraStic" } },
 			{ "BananaDS", { "Shader", "3D resolution", "CPU clock", "Frame pacing", "Timing", "DS CPU speed", "Microphone", "Mic sensitivity", "Edge marking", "Fog", "Low latency (experimental)", "Hotkeys", "Reset BananaDS" } },
 			{ "Picture & sound", { "Shader", "Screen border", "VSync", "Audio latency" } },
@@ -1526,6 +1726,9 @@ namespace banana
 		if (it.key == "poweroff_after_sleep_minutes" && getenv("BANANA_ROCKNIX")) spawn("/usr/libexec/banana/handheld", "poweroff-after", v.c_str());
 		if (it.key == "confirm_button") setenv("BANANA_CONFIRM", v == "bottom" ? "south" : "east", 1);	// (input.cpp reads it at every press)
 		if (it.key == "share") spawn("/usr/libexec/banana/share", v == "on" ? "up" : "down");
+#ifdef __ANDROID__
+		if (it.key == "syncthing") startSyncthing(v == "on");
+#endif
 		if (it.key == "share_login") spawn("/usr/libexec/banana/share", "restart");	// (nothing when it is off)
 		if (it.key == "sd2_roms") spawn("/usr/libexec/banana/sd2", "scan");
 	}
@@ -1552,11 +1755,17 @@ namespace banana
 				{ "net_share", "File sharing", "share" },
 				{ "sys_updates", "Updates" },
 				{ "sys_boxart", "Box art" },
+				{ "plugins", "Plugins" },
 				{ "menu_look", "Menu look" },
 				{ "handheld", "Fan, lights & speed" },
 				{ "ds_buttons", "DS buttons" },
 				{ "ra_buttons", "Other systems buttons" },
 				{ "homesync", "Home server" },
+#ifdef __ANDROID__
+				{ "hs_saves", "Emulator saves" },
+				{ "ls_page", "LinkSave" },
+				{ "st_page", "Syncthing" },
+#endif
 				{ "accounts", "Accounts" },
 				{ "hs_systems", "Home server systems" },
 				{ "developer", "Developer options" },	// (PR #94: System's last row, once unlocked)
@@ -1633,7 +1842,17 @@ namespace banana
 			if (it.key == "bt_devices") { openBluetooth(); return MOVED; }
 			if (const Subpage* s = subpageFrom(it.key)) { message.clear(); if (it.key == "accounts") steamStatus(); openSection(s->section); return MOVED; }
 			if (it.key == "hs_server") { startPairing(); return MOVED; }
+#ifdef __ANDROID__
+			if (it.key == "saves_ppsspp" || it.key == "saves_melonds") { openSaveApp(it.key == "saves_ppsspp" ? "org.ppsspp.ppsspp" : "me.magnum.melonds"); return MOVED; }
+#endif
 			if (it.key == "hs_sync") { if (syncing()) stopSync(); else startSync(); return MOVED; }
+#ifdef __ANDROID__
+			if (it.key == "ls_sync") { startLinkSave("sync"); return MOVED; }
+			if (it.key == "ls_url") { lsReadConf(); message.clear(); startEntry(ENTRY_LS_URL, "LinkSave WebDAV address", "Address", LIST, lsUrlV); return MOVED; }
+			if (it.key == "ls_user") { lsReadConf(); message.clear(); startEntry(ENTRY_LS_USER, "LinkSave user name", "User name", LIST, lsUserV); return MOVED; }
+			if (it.key == "ls_pass") { lsReadConf(); message.clear(); startEntry(ENTRY_LS_PASS, "LinkSave password", lsUserV.empty() ? std::string("Password") : lsUserV, LIST, ""); return MOVED; }
+			if (it.key == "st_web") { openSyncthingWeb(); return MOVED; }
+#endif
 			if (it.key == "hs_pick") { openPickGames(); return MOVED; }
 			if (it.key == "credits") { openCredits(); return MOVED; }
 			if (it.key == "update") openUpdates(); else if (it.key == "setup") openSetup(false, ""); else openNetworks();
@@ -1665,6 +1884,14 @@ namespace banana
 				return CLOSED;
 			}
 			if (armed != sel) { armed = sel; return MOVED; }
+#ifdef __ANDROID__
+			if (it.key == "ls_upload" || it.key == "ls_download")
+			{
+				armed = -1;
+				startLinkSave(it.key == "ls_upload" ? "upload" : "download");
+				return MOVED;
+			}
+#endif
 			if (it.key == "switch")
 			{
 				// the other slot made the default, then a restart; the script says why not when it can't
@@ -1712,6 +1939,20 @@ namespace banana
 				message = "Unpaired. The games and saves stay on the card.";
 				return MOVED;
 			}
+#ifdef __ANDROID__
+			if (it.key == "saves_tidy")
+			{
+				armed = -1;
+				saveEmusAt = -1e18;
+				const savenorm::Stats st = savenorm::normalize(savenorm::rootOfData(data), true);
+				const std::string what = st.ingested || st.distributed
+					? std::to_string(st.ingested) + " taken from the emulators, " + std::to_string(st.distributed) + " put back"
+					: std::string("Everything was already in step");
+				message = what + ". The shared saves are in saves/ and states/ on the card.";
+				toast("Saves", what, 0x6ad07a, 1, 4000);
+				return MOVED;
+			}
+#endif
 			if (it.key == "reset_system" || it.key == "reset_emulator")
 			{
 				armed = -1;
@@ -1744,6 +1985,26 @@ namespace banana
 		}
 		it.at = at;
 		save(it);
+		if (it.key.compare(0, 7, "plugin.") == 0)
+		{
+			// a feature switched off: what it runs stops now (its own switch is put off too), and the list is made
+			// again so its pages are gone from Settings (and back when it is switched on)
+			const std::string key = it.key, id = it.key.substr(7), v = it.values[at];
+			if (v == "off")
+			{
+				if (id == "syncthing") { setConfValue(data + "/settings.conf", "syncthing", "off"); startSyncthing(false); }
+				else if (id == "fileserver") { setConfValue(data + "/settings.conf", "share", "off"); spawn("/usr/libexec/banana/share", "down"); }
+			}
+			items.clear();
+			build();
+			for (auto& x : items) load(x);
+			groups.clear();
+			for (auto& x : items) if (std::find(groups.begin(), groups.end(), x.section) == groups.end()) groups.push_back(x.section);
+			for (size_t i = 0; i < items.size(); i++) if (items[i].key == key) sel = (int)i;
+			armed = -1;
+			top = std::max(groupStart(groupOf(sel)), sel - listRows() + 1);
+			return MOVED;
+		}
 		if (it.key == "language") return LANGUAGE;	// (saved above; the menu starts again in it)
 		if (it.key.compare(0, 6, "shelf.") == 0) return SHELVES;	// (the home row read again)
 		if (it.key == "theme")
@@ -2148,8 +2409,165 @@ namespace banana
 		return st;
 	}
 
+	// a rounded bar or a circle (h each side: radius h/2) in one colour
+	void Settings::pill(float x, float y, float w, float h, const Color& c)
+	{
+		int dw = (int)std::lround(X(w)), dh = (int)std::lround(X(h));
+		if (dw <= 0 || dh <= 0) return;
+		std::string key = "pill:" + std::to_string(dw) + "x" + std::to_string(dh);
+		auto it = cache.find(key);
+		if (it == cache.end())
+		{
+			rnds::Bitmap m = rnds::paintMask(dw, dh, dh / 2.0f);
+			Cached cc;
+			cc.tex = be->upload(m, true);
+			it = put(key, cc, m);
+		}
+		const Cached& cc = keep(it);
+		be->draw(cc.tex, std::round(X(x)), std::round(X(y)), (float)cc.tex->w, (float)cc.tex->h, c);
+	}
+
+	// iOS's switch: green when on, grey when off, its white knob at that side (52 x 30)
+	void Settings::drawSwitch(float x, float y, bool state, bool picked)
+	{
+		Color off = picked ? Color(0, 0, 0, 0.22f) : Color(0.47f, 0.47f, 0.5f, light ? 0.45f : 0.55f);
+		pill(x, y, 52, 30, state ? Color::hex(0x34c759) : off);
+		float kx = state ? x + 24 : x + 2;
+		pill(kx, y + 3, 26, 26, Color(0, 0, 0, 0.18f));	// (its shadow)
+		pill(kx, y + 2, 26, 26, Color(1, 1, 1, 1));
+	}
+
+	// iOS's slider: a thin track, filled to frac in the accent (the picked row's text colour on the accent), a knob
+	void Settings::drawSlider(float x, float y, float w, float frac, bool picked)
+	{
+		SPal p = pal(light);
+		frac = std::max(0.0f, std::min(1.0f, frac));
+		pill(x, y - 3, w, 6, picked ? Color(0, 0, 0, 0.2f) : Color(0.47f, 0.47f, 0.5f, 0.5f));
+		if (frac > 0) pill(x, y - 3, std::max(6.0f, w * frac), 6, picked ? p.onPick : p.pick);
+		float kx = x + w * frac - 12;
+		pill(kx, y - 11, 24, 24, Color(0, 0, 0, 0.18f));
+		pill(kx, y - 12, 24, 24, Color(1, 1, 1, 1));
+	}
+
+	int Settings::switchOf(const Item& it) const
+	{
+		if (it.kind != Item::CHOICE || it.values.size() != 2) return -1;
+		static const std::pair<const char*, const char*> PAIRS[] = { { "off", "on" }, { "no", "yes" }, { "false", "true" } };
+		for (auto& pr : PAIRS)
+		{
+			if (it.values[0] == pr.first && it.values[1] == pr.second) return it.at == 1 ? 1 : 0;
+			if (it.values[0] == pr.second && it.values[1] == pr.first) return it.at == 0 ? 1 : 0;
+		}
+		return -1;
+	}
+
+	// a Glass theme's box (theme.h's glassLook): the screen its picture, a panel frosted glass (glass.h) with the
+	// theme's tint and a hairline edge (the accent's when on), the picked row the accent. False: not one of those (the
+	// pop-up cards, "osd", keep the theme's own look: they show over games too)
+	bool Settings::glassBox(const std::string& kind, bool on, float x, float y, float w, float h)
+	{
+		bool screen = kind == "screen", pick = kind == "pick", key = kind == "kbd";
+		float radius = kind == "hero" ? 18 : kind == "slot" ? 14 : kind == "bubble" ? 16 : kind == "face" ? 20 : 0;
+		if (!screen && !pick && !key && radius <= 0) return false;
+		radius *= glassLook.round;	// (Plaza's rounder corners)
+		int sw = (int)std::lround(X(640)), sh = (int)std::lround(X(480));
+		int dx = (int)std::lround(X(x)), dy = (int)std::lround(X(y)), dw = (int)std::lround(X(w)), dh = (int)std::lround(X(h));
+		if (dw <= 0 || dh <= 0) return true;
+		const int scr = shift.screen < 0 ? 0 : shift.screen;
+		auto colour = [](uint32_t argb) { return Color::hex(argb & 0xffffff, ((argb >> 24) & 255) / 255.0f); };
+		char kb[128];
+		if (screen)
+		{
+			// the picture itself, filled to the screen (none: the theme's background colour)
+			snprintf(kb, sizeof kb, "glass:wall%d:%dx%d", scr, sw, sh);
+			auto it = cache.find(kb);
+			if (it == cache.end())
+			{
+				auto wall = glassBackdrop(scr, sw, sh, 0);
+				Cached c;
+				if (wall) c.tex = be->upload(*wall, false);
+				it = put(kb, c, wall ? *wall : rnds::Bitmap());
+			}
+			const Cached& c = keep(it);
+			if (c.tex) be->draw(c.tex, 0, 0, (float)c.tex->w, (float)c.tex->h, Color(1, 1, 1, 1));
+			else be->fill(0, 0, (float)sw, (float)sh, pal(light).screenBg);
+			return true;
+		}
+		if (pick || key)
+		{
+			// the selection: the accent, flat, rounded as the rows are; a button's key: a chip in the text's colour (as
+			// the menu's)
+			snprintf(kb, sizeof kb, "glass:%s:%dx%d", key ? "kbd" : "pick", dw, dh);
+			auto it = cache.find(kb);
+			if (it == cache.end())
+			{
+				rnds::BoxStyle st;
+				st.radius = X(key ? 10 : 14 * glassLook.round); st.bg = key ? pal(light).ink : pal(light).pick;
+				rnds::PaintedBox pb = rnds::paintBox(st, dw, dh);
+				Cached c;
+				c.tex = be->upload(pb.bmp, true);
+				c.ox = pb.originX; c.oy = pb.originY;
+				it = put(kb, c, pb.bmp);
+			}
+			const Cached& c = keep(it);
+			be->draw(c.tex, dx - c.ox, dy - c.oy, (float)c.tex->w, (float)c.tex->h, Color(1, 1, 1, 1));
+			return true;
+		}
+		// a panel: its soft shadow (a theme's "settings.shadow": Plaza's), the blurred picture under it (by where it is),
+		// then its tint and edge (by its size)
+		if (glassLook.shadow >> 24)
+		{
+			snprintf(kb, sizeof kb, "glass:shadow:%dx%d:%g", dw, dh, (double)radius);
+			auto sit = cache.find(kb);
+			if (sit == cache.end())
+			{
+				int pad = 0;
+				rnds::Bitmap b = softShadow(dw, dh, X(radius), X(10), pad);
+				Cached c;
+				if (!b.empty()) c.tex = be->upload(b, true);
+				c.ox = c.oy = pad;
+				sit = put(kb, c, b);
+			}
+			const Cached& sh = keep(sit);
+			if (sh.tex) be->draw(sh.tex, dx - sh.ox, dy - sh.oy + std::round(X(3)), (float)sh.tex->w, (float)sh.tex->h, colour(glassLook.shadow));
+		}
+		int r = (int)std::lround(X(glassLook.blur));
+		float rad[4] = { X(radius), X(radius), X(radius), X(radius) };
+		snprintf(kb, sizeof kb, "glass:piece%d:%d,%d:%dx%d:%g", scr, dx, dy, dw, dh, (double)radius);
+		auto it = cache.find(kb);
+		if (it == cache.end())
+		{
+			auto bd = glassBackdrop(scr, sw, sh, r);
+			rnds::Bitmap b = bd ? glassPiece(*bd, dx, dy, dw, dh, rad) : rnds::Bitmap();
+			Cached c;
+			if (!b.empty()) c.tex = be->upload(b, false);
+			it = put(kb, c, b);
+		}
+		const Cached& piece = keep(it);
+		if (piece.tex) be->draw(piece.tex, dx, dy, (float)piece.tex->w, (float)piece.tex->h, Color(1, 1, 1, 1));
+		snprintf(kb, sizeof kb, "glass:tint:%s%d:%dx%d", kind.c_str(), on ? 1 : 0, dw, dh);
+		it = cache.find(kb);
+		if (it == cache.end())
+		{
+			rnds::BoxStyle st;
+			st.radius = X(radius);
+			st.bg = colour(glassLook.pane);
+			st.border = on ? std::max(2.0f, std::round(2 * s)) : glassLook.shadow >> 24 ? 0.0f : std::max(1.0f, std::round(s));
+			st.borderColor = on ? Color::hex(rnds::accent.base) : colour(glassLook.edge);
+			rnds::PaintedBox pb = rnds::paintBox(st, dw, dh);
+			Cached c;
+			c.tex = be->upload(pb.bmp, true);
+			c.ox = pb.originX; c.oy = pb.originY;
+			it = put(kb, c, pb.bmp);
+		}
+		const Cached& tint = keep(it);
+		be->draw(tint.tex, dx - tint.ox, dy - tint.oy, (float)tint.tex->w, (float)tint.tex->h, Color(1, 1, 1, 1));
+		return true;
+	}
+
 	void Settings::box(const std::string& kind, bool on, float x, float y, float w, float h)
 	{
+		if (glassLook.blur > 0 && glassBox(kind, on, x, y, w, h)) return;
 		const rnds::ThemeFiles& tf = rnds::themeFiles;
 		// a theme's own Settings (settings.top "open": the top screen's card left out; settings.header "rule": a page's
 		// title over a hairline instead of in a box)
@@ -2492,6 +2910,39 @@ namespace banana
 		be->draw(it->second.tex, std::round(X(cx) - w / 2), std::round(X(y)), w, (float)it->second.tex->h * k, Color(1, 1, 1, 1));
 	}
 
+	bool Settings::pictureIcon(const std::string& name, float x, float y, int scale, bool centred)
+	{
+		auto f = rnds::themeFiles.icons.find(name);
+		if (f == rnds::themeFiles.icons.end()) return false;
+		static std::map<std::string, int> pixelSize;
+		auto ps = pixelSize.find(name);
+		if (ps == pixelSize.end())
+		{
+			rnds::Bitmap b = rnds::decodeFile(assets + "/icons/" + name + ".png");
+			ps = pixelSize.emplace(name, b.empty() ? 32 : std::max(b.w, b.h)).first;
+		}
+		int box = (int)std::lround(ps->second * scale * s);
+		std::string key = "picon:" + name + ":" + std::to_string(box);
+		auto it = cache.find(key);
+		if (it == cache.end())
+		{
+			rnds::Bitmap b = rnds::decodeFile(f->second);
+			Cached c;
+			if (!b.empty() && !b.alpha && box > 0)
+			{
+				float k = (float)box / std::max(b.w, b.h);
+				b = rnds::resize(b, std::max(1, (int)std::lround(b.w * k)), std::max(1, (int)std::lround(b.h * k)));
+				c.tex = be->upload(b, false);
+			}
+			it = put(key, c, b);
+		}
+		const Cached& c = keep(it);
+		if (!c.tex) return false;
+		float dx = centred ? X(x) - c.tex->w / 2.0f : X(x) + (box - c.tex->w) / 2.0f;
+		be->draw(c.tex, std::round(dx), std::round(X(y) + (box - c.tex->h) / 2.0f), (float)c.tex->w, (float)c.tex->h, Color(1, 1, 1, 1));
+		return true;
+	}
+
 	void Settings::icon(const std::string& name, float x, float y, int scale)
 	{
 		// a theme's top screen: its pixel icons on a lit tile, or none (settings.icons)
@@ -2500,6 +2951,7 @@ namespace banana
 			if (rnds::themeFiles.setIcons == "none") return;
 			if (scale >= 3) iconTile(x - 10, y - 10, 32.0f * scale + 20, 32.0f * scale + 20);
 		}
+		if (x > -1000 && pictureIcon(name, x, y, scale, false)) return;	// (a theme's own icon for the name, when it has one)
 		std::string key = "icon:" + name;
 		auto it = cache.find(key);
 		if (it == cache.end())
@@ -2593,7 +3045,8 @@ namespace banana
 		box("face", false, x, y, w, 40);
 		float kw = 12 + text(key, true, 16, 0, 0, p.ink, false, 0, true);
 		box("kbd", false, x + 15, y + 8.5f, kw, 23);
-		text(key, true, 16, x + 21, y + 10.5f, p.kbdInk);
+		// (a Glass theme's chip is the text's colour: its letter the screen's)
+		text(key, true, 16, x + 21, y + 10.5f, glassLook.blur > 0 ? (light ? Color::hex(0xffffff) : Color::hex(0x1e1e24)) : p.kbdInk);
 		textFit(label, true, 19, x + 15 + kw + 8, y + 9, w - (15 + kw + 8) - 18, p.ink, true);
 	}
 
@@ -2716,6 +3169,20 @@ namespace banana
 		const Color light = Color::hex(0xf1ede2), bar = Color::hex(0xffe68a), off = Color::hex(0x3a3540), red = Color::hex(0xff8a96);
 		const float w = 310, h = 42, x0 = (640 - w) / 2, y0 = 4, x1 = x0 + w, cy = y0 + h / 2;
 		box("osd", false, x0, y0, w, h);
+		if (glassLook.blur > 0)
+		{
+			// a Glass theme: its own icon (a speaker, crossed out at 0, or a sun), a smooth bar as its sliders', the percent
+			const char* name = sun ? "level-brightness" : percent <= 0 ? "level-mute" : "level-volume";
+			bool drawn = pictureIcon(name, x0 + 10, y0 + 5, 1, false);
+			char pt[8];
+			snprintf(pt, sizeof pt, "%d%%", percent);
+			float ptw = text(pt, true, 19, 0, 0, light, false, 0, true);
+			text(pt, true, 19, x1 - 16 - ptw, y0 + 11, light);
+			float gx0 = x0 + (drawn ? 54 : 16), gx1 = x1 - 16 - text("100%", true, 19, 0, 0, light, false, 0, true) - 12;
+			pill(gx0, cy - 3, gx1 - gx0, 6, Color(1, 1, 1, 0.22f));
+			if (percent > 0) pill(gx0, cy - 3, std::max(6.0f, (gx1 - gx0) * percent / 100.0f), 6, Color(1, 1, 1, 1));
+			return;
+		}
 		int k = std::max(2, (int)std::lround(2 * s));	// device px per icon pixel
 		const char* const* ic = sun ? SUN : percent <= 0 ? MUTE : VOL;
 		float ix = std::round(X(x0 + 14)), iy = std::round(X(cy)) - 6 * k;
@@ -2891,7 +3358,7 @@ namespace banana
 		std::string help = cur.help;
 		// (a theme's own words for the row: its Theme row says what the theme is)
 		if (auto th = rnds::themeFiles.setHelp.find(cur.key); th != rnds::themeFiles.setHelp.end() && !cur.key.empty()) help = th->second;
-		if (cur.kind == Item::INFO && cur.key != "hk") help = about;	// (Hotkeys' rows have their own)
+		if (cur.kind == Item::INFO && cur.key != "hk" && cur.help.empty()) help = about;	// (Hotkeys' rows have their own)
 		if (cur.key == "wifi") help = "Wi-Fi: " + wifiInfo + ". Network, below, joins one; networks can also be written in banana/wifi.conf on a computer (see banana/README.txt).";
 		if (cur.key == "ssh")
 			help = "For working on Banana itself: ssh root@" + (ip.empty() ? std::string("<address>") : ip) +
@@ -2917,7 +3384,48 @@ namespace banana
 			}
 			else if (state == "error") help = "The last sync didn't work: " + syncLine.substr(6) + ".";
 		}
+#ifdef __ANDROID__
+		if ((cur.key == "ls_sync" || cur.key == "ls_upload" || cur.key == "ls_download") && !lsLine.empty() && !lsRunning())
+		{
+			std::istringstream in(lsLine);
+			std::string state, rest;
+			in >> state;
+			std::getline(in, rest);
+			rest = trim(rest);
+			if (state == "done")
+			{
+				std::istringstream n(rest);
+				int a = 0, b = 0, c = 0;
+				n >> a >> b >> c;
+				if (b > 0) help = "Last sync: " + std::to_string(b) + (b == 1 ? " save changed on both sides. " : " saves changed on both sides. ") +
+					"Sync now stops at a conflict; Upload keeps the card's copy, Download the server's.";
+				else if (c > 0) help = "Last sync: " + std::to_string(c) + (c == 1 ? " save didn't sync" : " saves didn't sync") + " (see linksave/Logs/sync.log on the card).";
+				else if (a > 0) help = "Last sync: " + std::to_string(a) + (a == 1 ? " save synced." : " saves synced.");
+				else help = "Last sync: no saves to sync yet.";
+			}
+			else if (state == "unconfigured") help = "Not set up yet: WebDAV address, below, sets the server.";
+			else if (state == "error") help = rest == "stopped" ? "The last sync stopped before it finished." : "The last sync didn't work" + (rest.empty() ? "" : ": " + rest) + ".";
+		}
+		if ((cur.key == "ls_sync" || cur.key == "ls_upload" || cur.key == "ls_download" || cur.key == "ls_url" || cur.key == "ls_user" || cur.key == "ls_pass") && !message.empty()) help = message;
+		if (cur.key == "syncthing" || cur.key == "st_page")
+		{
+			std::string at = ip.empty() ? "<address>" : ip;
+			help = (stRunning() ? "Running. Its web page: http://" + at + ":8384/ in a browser on a computer or phone on the same Wi-Fi (Web page, below, opens the browser here)."
+				: "Off. On starts it in the background; its web page pairs devices and adds folders: http://" + at + ":8384/.") + " Wi-Fi is needed to sync.";
+			if (!message.empty()) help = message;
+		}
+		if (cur.key == "st_id")
+			help = stId.empty() ? "This handheld's Syncthing ID, made at the first start: switch Syncthing on above." : "This handheld's Syncthing ID: " + stId + ". Type it in on the other device (Add Remote Device); the other device's ID is added on the web page.";
+		if (cur.key == "st_web")
+		{
+			std::string at = ip.empty() ? "<address>" : ip;
+			help = stRunning() ? "Syncthing's page: http://" + at + ":8384/ in a browser on a computer or phone on the same Wi-Fi (A opens the browser here). Pair devices and add the card's saves folder, /storage/emulated/0/saves." :
+				"Syncthing is off: switch it on above first. Its page is http://" + at + ":8384/.";
+			if (!message.empty()) help = message;
+		}
+#endif
 		if ((cur.key == "hs_server" || cur.key == "hs_forget") && !message.empty()) help = message;
+		if ((cur.key == "saves_tidy" || cur.key == "saves_ppsspp" || cur.key == "saves_melonds") && !message.empty()) help = message;
 		if ((cur.key == "switch" || cur.key == "ra_reset" || cur.key == "steam" || cur.key.compare(0, 10, "nds-reset-") == 0) && !message.empty()) help = message;
 		if (cur.key == "colors")
 		{
@@ -2939,10 +3447,16 @@ namespace banana
 		if (cur.key == "share")
 		{
 			std::string at = ip.empty() ? "<address>" : ip;
+#ifdef __ANDROID__
+			help = "The card on the network: http://" + at + ":8080/ in a browser on a computer or phone on the same Wi-Fi. " +
+				(getConfValue(data + "/settings.conf", "share_login", "password") == "guest" ? std::string("Anyone on the network can open it with no password (Sharing login): leave it off on networks you don't trust.")
+					: "Name " + shareUser() + ", password " + sharePassword() + " (Sharing name and password, below).");
+#else
 			help = "The card on the network: \\\\" + at + "\\banana in Windows' File Explorer, smb://" + at +
 				"/banana on a Mac (Finder, Go, Connect to Server). " +
 				(getConfValue(data + "/settings.conf", "share_login", "password") == "guest" ? std::string("Anyone on the network can open it with no password (Sharing login): leave it off on networks you don't trust.")
 					: "Name " + shareUser() + ", password " + sharePassword() + " (Sharing name and password, below).");
+#endif
 			if (ip.empty()) help += " (Not connected to Wi-Fi now.)";
 		}
 		return help;
@@ -3075,6 +3589,13 @@ namespace banana
 			wrapped("Syncing with " + (homeServer().empty() ? std::string("the server") : homeServer()) + ". It carries on if you leave this screen; the library shows the new games when it's done.", 20, HELP_X, HELP_TOP, HELP_W, 4, p.muted);
 			syncBar(50, 330, 540);
 		}
+#ifdef __ANDROID__
+		else if (cur.key == "ls_sync" && lsRunning())
+		{
+			wrapped("Syncing the card's saves with the WebDAV server. It carries on if you leave this screen.", 20, HELP_X, HELP_TOP, HELP_W, 4, p.muted);
+			lsBar(50, 330, 540);
+		}
+#endif
 		else if (cur.kind == Item::CHOICE && cur.at < (int)cur.hints.size() && !cur.hints[cur.at].empty())
 		{
 			// the row in a sentence, then what the chosen option does, brighter (it changes as the option does)
@@ -3164,7 +3685,14 @@ namespace banana
 			{
 				if (const Item* b = itemByKey(it.mirror); b && b->at < (int)b->names.size()) v = b->names[b->at];
 			}
-			else if (it.kind == Item::INFO) v = it.key == "hk" && !it.names.empty() ? it.names[0] : "";	// (Hotkeys: what it does)
+			else if (it.kind == Item::INFO)	// (Hotkeys: what it does)
+			{
+				if (it.key == "hk" && !it.names.empty()) v = it.names[0];
+#ifdef __ANDROID__
+				else if (it.key.compare(0, 6, "saves_") == 0) v = saveValue(it.key);
+#endif
+				else if (it.key == "st_id") { v = stId.empty() ? "Not yet" : fit(stId, true, 19, 300); nameValue = !stId.empty(); }
+			}
 			// a page's row: Network the network it is on; Update the packages waiting on the card; the others nothing
 			else if (it.kind == Item::PAGE && (it.key == "nds_superdrastic" || it.key == "nds_bananads"))	// the DS emulator chosen
 			{
@@ -3179,6 +3707,23 @@ namespace banana
 			else if (it.kind == Item::PAGE && (it.key == "scrape" || it.key == "sys_boxart")) v = scrapeShort();
 			else if (it.kind == Item::PAGE && (it.key == "homesync" || it.key == "hs_server")) v = hsStep ? "Pairing" : homeServer().empty() ? "Not paired" : fit(homeServer(), true, 19, 300);
 			else if (it.kind == Item::PAGE && it.key == "hs_sync") v = syncShort();
+			else if (it.kind == Item::PAGE && (it.key == "ls_page" || it.key == "ls_sync")) v = lsShort();
+			else if (it.kind == Item::PAGE && (it.key == "ls_url" || it.key == "ls_user" || it.key == "ls_pass"))
+			{
+				lsReadConf();
+				if (it.key == "ls_url") { v = lsUrlV.empty() ? "Not set" : fit(lsUrlV, true, 19, 300); nameValue = !lsUrlV.empty(); }
+				else if (it.key == "ls_user") { v = lsUserV.empty() ? "Not set" : fit(lsUserV, true, 19, 300); nameValue = !lsUserV.empty(); }
+				else { v = lsPassV ? "Set" : "Not set"; nameValue = lsPassV; }
+			}
+			else if (it.kind == Item::PAGE && it.key == "st_page") v = stPageShort();
+			else if (it.kind == Item::PAGE && it.key == "st_web")
+			{
+				v = stRunning() && !ip.empty() ? "http://" + ip + ":8384/" : "Not started";
+				nameValue = stRunning() && !ip.empty();
+			}
+#ifdef __ANDROID__
+			else if (it.kind == Item::PAGE && (it.key == "saves_ppsspp" || it.key == "saves_melonds")) v = saveValue(it.key);
+#endif
 			else if (it.kind == Item::PAGE && it.key == "steam") { v = armed == i ? "Press A again" : steamQrShown() ? "Scan the code" : steamPid > 0 ? "Logging in" : steamUser.empty() ? "Not logged in" : fit(steamUser, true, 19, 300); nameValue = armed != i && steamPid <= 0 && !steamUser.empty(); }
 			else if (it.kind == Item::PAGE && it.key == "ra_account") { v = account("ra_user").empty() ? "Not logged in" : fit(account("ra_user"), true, 19, 300); nameValue = !account("ra_user").empty(); }
 			else if (it.kind == Item::PAGE && it.key == "sgdb_key") v = account("sgdb_key").empty() ? "Not set" : "Set";
@@ -3191,6 +3736,28 @@ namespace banana
 			// (no arrows on Language: A opens its list, nothing steps left or right)
 			const bool arrows = !v.empty() && !(it.kind == Item::ACTION || it.kind == Item::PAGE || it.kind == Item::INFO) && it.key != "language";
 			if (material()) { AsNamed named(*this, nameValue); listRow(it, y, lm.rowH, on, v, arrows, armed == i); continue; }
+			// a theme with "switches": a switch or a slider in place of the value and its arrows (left and right as before)
+			if (rnds::themeFiles.switches)
+			{
+				int sw = switchOf(it);
+				bool level = (it.kind == Item::BRIGHTNESS || it.kind == Item::VOLUME) && it.names.size() > 1;
+				if (sw >= 0)
+				{
+					textFit(it.label, true, 20, 38, y + 16, 586 - 52 - 16 - 38, on ? p.onPick : p.muted, on);
+					drawSwitch(586 - 52, y + 13, sw == 1, on);
+					continue;
+				}
+				if (level)
+				{
+					Color vc = on ? p.onPick : p.muted;
+					float vw = text(v, true, 19, 0, 0, vc, false, 0, true);
+					text(v, true, 19, 586 - vw, y + 17, vc);
+					float tw = 150, tx = 586 - 58 - 14 - tw;
+					textFit(it.label, true, 20, 38, y + 16, tx - 16 - 38, on ? p.onPick : p.muted, on);
+					drawSlider(tx, y + 28, tw, (float)it.at / (it.names.size() - 1), on);
+					continue;
+				}
+			}
 			const float vmax = 260, vright = arrows ? 566 : 586;
 			float vw;
 			{ AsNamed named(*this, nameValue); vw = v.empty() ? 0 : std::min(vmax, text(v, true, 19, 0, 0, p.ink, false, 0, true)); }
@@ -3206,7 +3773,7 @@ namespace banana
 		be->popClip();
 		float bw = faceWidth("B", "Back");
 		face("B", "Back", 18, bw);
-		std::string act = cur.kind == Item::ACTION ? (armed == sel ? "Confirm" : cur.label) : cur.kind == Item::INFO ? "" : cur.key == "scrape" ? (scraping() ? "" : "Start") : cur.key == "hs_sync" ? (syncing() ? "Stop" : "Start") : cur.key == "hs_server" ? (hsStep ? "" : "Pair") : cur.key == "steam" ? (steamQrShown() ? "Use a password" : steamPid > 0 ? "" : steamUser.empty() ? "Log in" : armed == sel ? "Confirm" : "Log out") : cur.kind == Item::PAGE ? "Open" : "Change";
+		std::string act = cur.kind == Item::ACTION ? (armed == sel ? "Confirm" : cur.label) : cur.kind == Item::INFO ? "" : cur.key == "scrape" ? (scraping() ? "" : "Start") : cur.key == "hs_sync" ? (syncing() ? "Stop" : "Start") : cur.key == "ls_sync" ? (lsRunning() ? "" : "Start") : cur.key == "hs_server" ? (hsStep ? "" : "Pair") : cur.key == "steam" ? (steamQrShown() ? "Use a password" : steamPid > 0 ? "" : steamUser.empty() ? "Log in" : armed == sel ? "Confirm" : "Log out") : cur.kind == Item::PAGE ? "Open" : "Change";
 		if (!act.empty())
 		{
 			// (only B beside it: as wide as the bar leaves, so an action's name - "Reset RetroArch" - fits whole instead
@@ -3271,6 +3838,8 @@ namespace banana
 		if (!mOpen) return false;
 		bool scrapeChanged = pollScrape(t);
 		scrapeChanged |= pollSync(t);
+		scrapeChanged |= pollLinkSave(t);
+		scrapeChanged |= pollSyncthing(t);
 		scrapeChanged |= pollSteam();
 		scrapeChanged |= pollPickGames();
 		scrapeChanged |= quickPoll(t);
@@ -4046,6 +4615,9 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 			: entry == ENTRY_STEAM_CODE ? "Steam Guard's code: the Steam app's (Steam Guard) or the one mailed to you. START sends it; B with nothing typed stops the login."
 			: entry == ENTRY_SGDB_KEY ? "Optional: better box art for PC games that aren't from Steam. The API key from steamgriddb.com, Preferences > API. START when it is typed; empty takes it away."
 			: entry == ENTRY_HS_CODE ? "The code Homeport shows under ROMs > Pair a device (or, for RomM, a client token's pairing code). START when it is typed."
+			: entry == ENTRY_LS_URL ? "The WebDAV folder's address, with http:// or https:// at the start: for Nextcloud, https://server/remote.php/dav/files/<name>; for a NAS, its WebDAV address. A types the key, B deletes, L symbols, START when it is typed."
+			: entry == ENTRY_LS_USER ? "The WebDAV account's name. Empty for a server that needs none. A types the key, B deletes, X capitals, L symbols, START when it is typed, then the password."
+			: entry == ENTRY_LS_PASS ? "The WebDAV account's password. It is kept in banana/accounts.conf on the card and handed to LinkSave only while it runs. A types the key, B deletes, X capitals, L symbols, START when it is typed; empty keeps the one set."
 			: entry == ENTRY_DS_NAME ? "A types the key, B deletes, X capitals, L symbols, Y a space, START when it is typed. Kept in both emulators' settings (DraStic's drastic.cfg, BananaDS's bananads.conf)."
 			: entry == ENTRY_GAME_NAME || entry == ENTRY_GAME_SORT ? "A types the key, B deletes, X capitals, L symbols, Y a space, START when it is typed. Kept in banana/game-titles.tsv on the card."
 			: entry == ENTRY_ART_SEARCH ? "A types the key, B deletes, X capitals, L symbols, Y a space, START looks. A few words of the name are enough: the closest names come first."
@@ -5110,7 +5682,7 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 		if (installView) { renderInstall(); return; }
 		SPal p = pal(light);
 		const std::string& bd = board.empty() ? online.board : board;	// (/etc/banana/board, or the check's)
-		const std::string handheld = bd == "rgds-plus" ? "RG DS Plus" : bd == "rgds" ? "RG DS" : "handheld";
+		const std::string handheld = bd == "rgds-plus" ? "RG DS Plus" : bd == "rgds" ? "RG DS" : bd == "dds" ? "DDS" : "handheld";
 		auto mb = [](long long b) { return std::to_string((b + 524288) / 1048576); };
 		be->beginScreen(0);
 		box("screen", false, 0, 0, 640, 480);
@@ -6268,7 +6840,7 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 			for (int i = 1; i < 5; i++) if (pf == GAME_PERF_VALUES[i]) pgPerf = i;
 		}
 		if (!key.empty()) { pgRows.push_back(PG_NAME); pgRows.push_back(PG_SORT); }
-		if (!key.empty() && !path.empty()) pgRows.push_back(PG_ART);
+		if (!key.empty() && !path.empty() && plugins::on(data, "scrape")) pgRows.push_back(PG_ART);
 		pgDelAll = pgDelArmed = pgChanged = false;
 		if (deletableRom(path)) pgRows.push_back(PG_DELETE);	// (last: never the row the page opens on)
 		std::string cur = gameEmulator(romName);
@@ -6597,7 +7169,7 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 		entryHelp.clear();
 		// (a name on the card: 255 characters on exFAT and FAT32, up to 3 bytes each; files::nameProblem says what it takes)
 		// (a server's address, a start folder, a password: up to 255)
-		entryMax = e == ENTRY_FOLDER || e == ENTRY_RENAME ? 765 : e == ENTRY_SERVER ? 255 : 63;
+		entryMax = e == ENTRY_FOLDER || e == ENTRY_RENAME ? 765 : e == ENTRY_SERVER || e == ENTRY_LS_URL || e == ENTRY_LS_USER || e == ENTRY_LS_PASS ? 255 : 63;
 		pw = start;
 		layer = 0; krow = 1; kcol = 0;
 		message.clear();
@@ -6798,6 +7370,49 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 			hsRun("pair " + q(hsUrl) + " " + q(code));
 			return MOVED;
 		}
+#ifdef __ANDROID__
+		case ENTRY_LS_URL:
+		{
+			std::string u = trim(pw);
+			pw.clear();
+			if (u.empty()) { page = entryBack; message.clear(); return MOVED; }
+			if (u.compare(0, 7, "http://") != 0 && u.compare(0, 8, "https://") != 0) { message = "The address must start with http:// or https://."; return MOVED; }
+			bool space = false;
+			for (char c : u) if (c == ' ' || (unsigned char)c < 0x20) space = true;
+			if (space) { message = "The address can't have spaces."; return MOVED; }
+			const std::string err = capture({ lsTool(), "seturl", u });
+			if (!err.empty()) { message = err; return MOVED; }
+			lsCfgAt = -1e18;
+			page = entryBack;
+			message = "WebDAV address saved.";
+			return CHANGED;
+		}
+		case ENTRY_LS_USER:
+		{
+			std::string u = trim(pw);
+			pw.clear();
+			const std::string err = capture({ lsTool(), "setuser", u });
+			if (!err.empty()) { message = err; return MOVED; }
+			lsCfgAt = -1e18;
+			message.clear();
+			startEntry(ENTRY_LS_PASS, "LinkSave password for", u.empty() ? std::string("LinkSave") : u, entryBack);
+			return CHANGED;
+		}
+		case ENTRY_LS_PASS:
+		{
+			std::string p = pw;
+			pw.clear();
+			if (p.empty()) { page = entryBack; message.clear(); return MOVED; }
+			lsCfgAt = -1e18;
+			lsReadConf();
+			if (lsUserV.empty()) { message = "A password needs a user name: set User name first."; return MOVED; }
+			setConfValue(data + "/accounts.conf", "linksave_password", p, "=");
+			lsCfgAt = -1e18;
+			page = entryBack;
+			message = "Password saved.";
+			return CHANGED;
+		}
+#endif
 		case ENTRY_DS_NAME:
 		{
 			std::string v = trim(pw);
@@ -6814,6 +7429,7 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 			artWords = trim(pw);
 			pw.clear();
 			if (artWords.empty()) { page = GAME; return MOVED; }
+			if (!plugins::on(data, "scrape")) { message = "Box art is off in Settings > System > Plugins."; page = GAME; return MOVED; }
 			auto q = [](const std::string& s) { std::string r = "'"; for (char c : s) { if (c == '\'') r += "'\\''"; else r += c; } return r + "'"; };
 			std::string sys = gameKey.substr(0, gameKey.find('/'));
 			artNames.clear(); asel = atop = 0; artMatching = false;
@@ -6974,7 +7590,8 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 
 	std::string Settings::deviceName() const
 	{
-		// the one place the handheld's short name comes from (the DS's name rows, the setup): the AYN Thor's is its own
+		// the one place the handheld's short name comes from (the DS's name rows, the setup): the AYN Thor's is its own;
+		// the Anbernic DDS is a DS too (its games ask the DS's name)
 		return board_() == "thor" ? "Thor" : "DS";
 	}
 
@@ -6995,11 +7612,11 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 		// the handheld's own controls: where the handheld tool has a fan or stick lights (the AYN Thor)
 		if (itemByKey("fan") || itemByKey("leds")) r.push_back(SL_CONTROLS);
 		r.push_back(SL_NAME);
-		// the home server: banana-sync on a handheld other than the RG DS (whose setup stays its six steps)
-		if (!rgdsBoard_() && !board_().empty() && access(syncTool().c_str(), X_OK) == 0) r.push_back(SL_HOME);
+		// the home server: banana-sync on a handheld other than the RG DS (whose setup stays its six steps), when the feature is on
+		if (!rgdsBoard_() && !board_().empty() && access(syncTool().c_str(), X_OK) == 0 && plugins::on(data, "homesync")) r.push_back(SL_HOME);
 		r.push_back(SL_RA);
 		if (!steamTool.empty()) r.push_back(SL_STEAM);
-		r.push_back(SL_ART);
+		if (plugins::on(data, "scrape")) r.push_back(SL_ART);
 		r.push_back(SL_DONE);
 		return r;
 	}
@@ -7564,11 +8181,14 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 			if (has(SL_STEAM))
 				row("Steam", !steamUser.empty() ? steamUser + (steamGames.empty() ? "" : " (" + steamGames + " games)") : steamKind == 2 ? "Login failed" : skipped(SL_STEAM) ? "Skipped" : "Not logged in",
 					!steamUser.empty() ? 1 : steamKind == 2 ? 0 : -1);
-			auto art = artCount ? artCount() : std::pair<int, int>(0, 0);
-			bool artBefore = scrapeLine.empty() && art.first > 0;	// (fetched before: an update, the setup again)
-			row("Box art", scraping() ? "Fetching in the background" : scrapeLine.compare(0, 4, "done") == 0 ? scrapeShort() :
-				artBefore ? std::to_string(art.first) + " of " + std::to_string(art.second) + " games have art" : skipped(SL_ART) ? "Skipped" : "Not fetched",
-				scraping() || scrapeLine.compare(0, 4, "done") == 0 || artBefore ? 1 : -1);
+			if (has(SL_ART))
+			{
+				auto art = artCount ? artCount() : std::pair<int, int>(0, 0);
+				bool artBefore = scrapeLine.empty() && art.first > 0;	// (fetched before: an update, the setup again)
+				row("Box art", scraping() ? "Fetching in the background" : scrapeLine.compare(0, 4, "done") == 0 ? scrapeShort() :
+					artBefore ? std::to_string(art.first) + " of " + std::to_string(art.second) + " games have art" : skipped(SL_ART) ? "Skipped" : "Not fetched",
+					scraping() || scrapeLine.compare(0, 4, "done") == 0 || artBefore ? 1 : -1);
+			}
 			if (y + 10 + 44 <= 456) wrapped(help, 18, 50, y + 10, 540, 2, p.muted);
 		}
 		else
@@ -7743,6 +8363,7 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 	void Settings::startScrape()
 	{
 		if (scraping()) return;
+		if (!plugins::on(data, "scrape")) { message = "Box art is off in Settings > System > Plugins."; return; }
 		if (!wifiOn()) { message = "Wi-Fi is off: switch it on in Network first."; return; }
 		std::ofstream("/run/banana/scrape.status") << "running 0 0 |starting\n";
 		scrapeLine.clear();
@@ -8005,6 +8626,204 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 		return changed;
 	}
 
+#ifdef __ANDROID__
+	std::string Settings::saveValue(const std::string& key) const
+	{
+		if (now - saveEmusAt >= 2000 || now < saveEmusAt)
+		{
+			saveEmusAt = now;
+			saveEmus.clear();
+			for (const auto& e : savenorm::status(savenorm::rootOfData(data))) saveEmus.push_back({ e.id, (int)e.state, e.saves });
+		}
+		const std::string id = key == "saves_retroarch" ? "retroarch" : key == "saves_drastic" ? "nds-drastic" : key == "saves_melonds" ? "nds-melonds"
+			: key == "saves_ppsspp" ? "ppsspp" : key == "saves_aethersx2" ? "ps2-aethersx2" : key == "saves_duckstation" ? "ps1-duckstation" : key == "saves_azahar" ? "azahar" : "";
+		if (id.empty()) return "";
+		const SaveEmu* e = nullptr;
+		for (const auto& x : saveEmus) if (x.id == id) e = &x;
+		if (!e) return "";
+		if (e->state == 1) return "Not set up";
+		if (e->state >= 2) return "Not synced";
+		return e->saves > 0 ? std::to_string(e->saves) + (e->saves == 1 ? " save" : " saves") : (key == "saves_retroarch" || key == "saves_drastic" ? "No saves yet" : "Ready");
+	}
+	void Settings::openSaveApp(const std::string& pkg)
+	{
+		int st = 1;
+		android::javaCall({ "openapp", pkg }, &st);
+		const bool ppsspp = pkg == "org.ppsspp.ppsspp";
+		message = st != 0 ? "The emulator isn't installed (or didn't open)."
+			: ppsspp ? "In PPSSPP: Settings > System > PSP Memory Stick > Memory Stick folder, and pick the card's PSP folder (the PSP folder on the card, not one in Android/data). Then come back here: Tidy saves now copies its saves into saves/psp and states/psp."
+			: "In melonDS: Settings > Save files, keep Store in ROM directory on (or set Save file directory to the card's roms/nds folder), then come back here: Tidy saves now brings its saves into saves/nds, shared with DraStic.";
+	}
+#endif
+	// ---- LinkSave: banana-linksave -------------------------------------------------------------------------------
+	std::string Settings::lsTool() const
+	{
+		const char* prog = getenv("BANANA_LINKSAVE");	// (the app's libbanana_linksave.so; the tests' stand-in)
+		return prog && *prog ? prog : "/usr/bin/banana-linksave";
+	}
+	void Settings::lsReadConf() const
+	{
+		if (now - lsCfgAt < 2000 && now >= lsCfgAt) return;
+		lsCfgAt = now;
+		lsUrlV.clear(); lsUserV.clear(); lsPassV = false;
+		std::ifstream f(savenorm::rootOfData(data) + "/linksave/Config/config.toml");
+		std::string ln, url, user, pass;
+		while (std::getline(f, ln))
+		{
+			size_t a = ln.find_first_not_of(" \t\r");
+			if (a == std::string::npos || ln[a] == '#') continue;
+			size_t eq = ln.find('=', a);
+			if (eq == std::string::npos) continue;
+			std::string k = trim(ln.substr(a, eq - a));
+			if (k != "url" && k != "username" && k != "password") continue;
+			std::string v = trim(ln.substr(eq + 1));
+			if (v.size() >= 2 && v[0] == '"')
+			{
+				std::string s;
+				for (size_t i = 1; i < v.size(); i++)
+				{
+					if (v[i] == '\\' && i + 1 < v.size()) { s += v[++i]; continue; }
+					if (v[i] == '"') break;
+					s += v[i];
+				}
+				v = s;
+			}
+			else if (v.size() >= 2 && v[0] == '\'' && v.back() == '\'') v = v.substr(1, v.size() - 2);
+			if (k == "url") url = v; else if (k == "username") user = v; else pass = v;
+		}
+		// the config init template's placeholders aren't a server yet
+		const bool placeholder = url.empty() || url.find("nas.example.com") != std::string::npos;
+		lsUrlV = placeholder ? "" : url;
+		lsUserV = placeholder && user == "rg34xx" ? "" : user;
+		lsPassV = !getConfValue(data + "/accounts.conf", "linksave_password", "").empty() || !pass.empty();
+	}
+	bool Settings::pollLinkSave(double t)
+	{
+		if (t < lsNext) return false;
+		lsNext = t + 500;
+		const std::string path = runDir + "/linksave.status";
+		std::string ln = readLine(path);
+		// a run that is gone (crashed, killed): "running" with no word for 3 min and no lock held is over
+		struct stat st;
+		if (ln.compare(0, 8, "running ") == 0 && stat(path.c_str(), &st) == 0 && time(nullptr) - st.st_mtime > 180)
+		{
+			int fd = ::open((runDir + "/linksave.lock").c_str(), O_RDWR | O_CLOEXEC);
+			if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0) { ln = "error stopped"; std::ofstream(path) << ln << "\n"; flock(fd, LOCK_UN); }
+			if (fd >= 0) ::close(fd);
+		}
+		if (ln == lsLine) return false;
+		lsLine = ln;
+		return true;
+	}
+	void Settings::startLinkSave(const std::string& mode)
+	{
+		if (lsRunning()) return;
+		if (!wifiOn()) { message = "Wi-Fi is off: switch it on in Network first."; return; }
+		lsCfgAt = -1e18;
+		lsReadConf();
+		if (lsUrlV.empty()) { message = "The WebDAV address isn't set yet: WebDAV address, below, sets it."; return; }
+		if (!getConfValue(data + "/accounts.conf", "linksave_password", "").empty() && lsUserV.empty()) { message = "A password needs a user name: set User name first."; return; }
+		std::ofstream(runDir + "/linksave.status") << "running 0 0 starting\n";
+		lsLine.clear();
+		lsNext = 0;
+		message.clear();
+		spawn(lsTool().c_str(), mode.c_str());
+	}
+	std::string Settings::lsShort() const
+	{
+		std::istringstream in(lsLine);
+		std::string state;
+		in >> state;
+		if (state == "running") { int a = 0, b = 0; in >> a >> b; return b ? std::to_string(a) + " / " + std::to_string(b) : "Starting"; }
+		if (state == "done") { int a = 0, b = 0, c = 0; in >> a >> b >> c; return c ? "Didn't all work" : b ? "Conflicts" : "Done"; }
+		if (state == "unconfigured") return "Not set up";
+		if (state == "error") return "Didn't work";
+		return "Not yet";
+	}
+	void Settings::lsBar(float x, float y, float w)
+	{
+		SPal p = pal(light);
+		std::istringstream in(lsLine);
+		std::string state, rest;
+		int a = 0, b = 0;
+		in >> state >> a >> b;
+		std::getline(in, rest);
+		rest = trim(rest);
+		be->fill(X(x), X(y), X(w), X(14), p.line);
+		if (b > 0) be->fill(X(x + 2), X(y + 2), X((w - 4) * std::min(a, b) / b), X(10), p.accent);
+		text(fit(rest.empty() ? "Starting" : rest, true, 17, w), true, 17, x, y + 26, p.ink);
+	}
+	// ---- Syncthing: banana-syncthing (ui/src/syncthing.cpp) over the Syncthing daemon on the card ----------------
+	std::string Settings::stTool() const
+	{
+		const char* prog = getenv("BANANA_SYNCTHING");	// (the app's libbanana_syncthing.so; the tests' stand-in)
+		return prog && *prog ? prog : "/usr/bin/banana-syncthing";
+	}
+	bool Settings::pollSyncthing(double t)
+	{
+		if (t < stNext) return false;
+		stNext = t + 500;
+		bool changed = false;
+		const std::string p = readLine(runDir + "/syncthing.pid");
+		if (p != stPid) { stPid = p; changed = true; }
+		// the device ID: config.xml made at the first start (read again at most every 2 s)
+		if (now - stCfgAt >= 2000 || now < stCfgAt)
+		{
+			stCfgAt = now;
+			// (the helper's home: the app's files folder on Android, derived from BANANA_RUN's <files>/root/run/banana;
+			// on the image, beside roms/)
+			std::string r = runDir;
+			while (r.size() > 1 && r.back() == '/') r.pop_back();
+			auto ends = [](const std::string& s, const std::string& suf) { return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0; };
+			std::string home = savenorm::rootOfData(data) + "/syncthing/config";
+			if (ends(r, "/run/banana"))
+			{
+				r = r.substr(0, r.size() - 11);
+				if (ends(r, "/root")) r = r.substr(0, r.size() - 5);
+				if (!r.empty() && r != "/") home = r + "/syncthing";
+			}
+			std::ifstream f(home + "/config.xml");
+			std::ostringstream b;
+			b << f.rdbuf();
+			const std::string all = b.str();
+			std::string id;
+			size_t a = all.find("<device id=\"");
+			if (a != std::string::npos) { a += 12; size_t e = all.find('"', a); if (e != std::string::npos) id = all.substr(a, e - a); }
+			if (id != stId) { stId = id; changed = true; }
+		}
+		return changed;
+	}
+	bool Settings::stRunning() const
+	{
+		if (stPid.empty()) return false;
+		const pid_t p = (pid_t)atoi(stPid.c_str());
+		return p > 0 && kill(p, 0) == 0;
+	}
+	std::string Settings::stPageShort() const
+	{
+		if (getConfValue(data + "/settings.conf", "syncthing", "off") != "on") return "Off";
+		return stRunning() ? "On" : "Starting";
+	}
+	void Settings::startSyncthing(bool on)
+	{
+		message.clear();
+		if (!on) { spawn(stTool().c_str(), "stop"); return; }
+		const std::string out = trim(capture({ stTool(), "start" }));
+		if (out.compare(0, 8, "started ") == 0 || out.compare(0, 8, "running ") == 0) { stNext = 0; message.clear(); }
+		else message = out.empty() ? "Syncthing didn't start." : out;
+	}
+	void Settings::openSyncthingWeb()
+	{
+		if (!stRunning()) { message = "Syncthing is off: switch it on above first."; return; }
+		if (ip.empty()) { message = "Not on Wi-Fi: the page needs the handheld's network address."; return; }
+#ifdef __ANDROID__
+		int st = 1;
+		android::javaCall({ "openurl", "http://" + ip + ":8384/" }, &st);
+		message = st == 0 ? "" : "No browser opened the page.";
+#else
+		message = "No browser on this build.";
+#endif
+	}
 	std::string Settings::syncTool() const
 	{
 		const char* prog = getenv("BANANA_SYNC");	// (another build of it, or the tests' stand-in)
@@ -8016,6 +8835,44 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 		size_t s = data.rfind('/');
 		std::string root = s == std::string::npos || s == 0 ? "/" : data.substr(0, s);
 		auto q = [](const std::string& x) { std::string r = "'"; for (char c : x) { if (c == '\'') r += "'\\''"; else r += c; } return r + "'"; };
+#ifdef __ANDROID__
+		// (an app has no /bin/sh to hand a command line to: the program is run itself, the quoted words kept as they
+		// are; BANANA_RUN, from the app, names its run folder)
+		std::vector<std::string> w{ syncTool(), "--root", root, "--conf", data + "/romsync.json", "--settings", data + "/settings.conf" };
+		for (size_t i = 0; i < args.size();)
+		{
+			if (args[i] == ' ' || args[i] == '\t') { i++; continue; }
+			std::string cur;
+			while (i < args.size() && args[i] != ' ' && args[i] != '\t')
+			{
+				if (args[i] == '\'')
+				{
+					for (i++; i < args.size() && args[i] != '\''; i++) cur += args[i];
+					i++;
+				}
+				else if (args[i] == '\\' && i + 1 < args.size()) { cur += args[i + 1]; i += 2; }
+				else cur += args[i++];
+			}
+			w.push_back(cur);
+		}
+		pid_t p = fork();
+		if (p == 0)
+		{
+			if (fork() == 0)
+			{
+				setsid();
+				int nul = ::open("/dev/null", O_RDWR);
+				if (nul >= 0) { ::dup2(nul, 0); ::dup2(nul, 1); ::dup2(nul, 2); if (nul > 2) ::close(nul); }
+				std::vector<char*> av;
+				for (auto& x : w) av.push_back(const_cast<char*>(x.c_str()));
+				av.push_back(nullptr);
+				::execv(av[0], av.data());
+				::_exit(127);
+			}
+			_exit(0);
+		}
+		if (p > 0) waitpid(p, nullptr, 0);
+#else
 		std::string cmd = q(syncTool()) + " --root " + q(root) + " --conf " + q(data + "/romsync.json") + " --settings " + q(data + "/settings.conf") + " " + args + " >/dev/null 2>&1";
 		pid_t p = fork();
 		if (p == 0)
@@ -8024,6 +8881,7 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 			_exit(0);
 		}
 		if (p > 0) waitpid(p, nullptr, 0);
+#endif
 	}
 	std::string Settings::homeServer() const
 	{

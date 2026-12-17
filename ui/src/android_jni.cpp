@@ -6,6 +6,7 @@
 #ifdef __ANDROID__
 #include "android_host.h"
 #include "android_launch.h"
+#include "save_norm.h"
 #include "library.h"
 #include "settings.h"
 #include "vkbd.h"
@@ -154,6 +155,15 @@ namespace banana
 			const launch::Entry* en = t.find(sd.id, variant);
 			// (one of the launcher's own pages: the core opens it; the web browser is Android's own)
 			if (en && !launch::pageOf(*en).empty() && launch::pageOf(*en) != "browser") { page = launch::pageOf(*en); return true; }
+			// the emulators' public save folders brought up to date before the game starts (save_norm.cpp):
+			// DraStic's and melonDS's shared saves, what the home server downloaded, RetroArch's flattened ones
+			if (const char* d = getenv("BANANA_DATA"); d && *d)
+			{
+				std::string r = d;
+				size_t s = r.rfind('/');
+				if (s != std::string::npos && s > 0) r = r.substr(0, s);
+				savenorm::normalize(r, false);
+			}
 			std::vector<std::string> spec;
 			if (!en)
 			{
@@ -258,6 +268,7 @@ extern "C"
 	}
 
 	JNIEXPORT void JNICALL Java_org_bananaos_launcher_Core_nativeBottomSize(JNIEnv*, jclass, jint w, jint h) { android::setBottomSize(w, h); }
+	JNIEXPORT void JNICALL Java_org_bananaos_launcher_Core_nativeTopSize(JNIEnv*, jclass, jint w, jint h) { android::setTopSize(w, h); }
 
 	static double monoMs()
 	{

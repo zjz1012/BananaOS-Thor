@@ -215,7 +215,7 @@ namespace
 		Me m;
 		std::string board = readFile("/etc/banana/board");
 		while (!board.empty() && (board.back() == '\n' || board.back() == ' ')) board.pop_back();
-		m.model = board == "rgds" ? "RG DS" : "RG DS Plus";
+		m.model = board == "rgds" ? "RG DS" : board == "dds" ? "RG DDS" : "RG DS Plus";
 		m.alias = m.model;	// (the DS's name instead, read each time: dsName)
 		// the same fingerprint from one start to the next (LocalSend's apps know a device by it): the certificate's
 		m.fingerprint = ensureCert();

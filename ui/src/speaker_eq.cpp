@@ -76,7 +76,7 @@ namespace banana
 		static std::string tunedName()
 		{
 			const std::string b = board();
-			return (b == "rgds-plus" ? "RG DS Plus" : b == "rgds" ? "RG DS" : "Handheld") + std::string(" Tuned");
+			return (b == "rgds-plus" ? "RG DS Plus" : b == "rgds" ? "RG DS" : b == "dds" ? "RG DDS" : "Handheld") + std::string(" Tuned");
 		}
 
 		static std::string tunedPath(const std::string& shareDir)

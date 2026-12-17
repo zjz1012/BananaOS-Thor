@@ -17,7 +17,7 @@ final class HomeButton {
     static final int FROM_KEYS = 0, FROM_HWD = 1;
     static final long HOLD_MS = 3000;
     // the core's code for the button (root/etc/banana/hw.conf's HW_HOME_KEY): sent to it to close the quick sheet
-    static final int CORE_CODE = Keys.KEY_F24;
+    static final int CORE_CODE = Keys.BTN_MODE;
 
     private static boolean down, held;
     private static final Runnable hold = HomeButton::hold;
