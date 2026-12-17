@@ -87,6 +87,24 @@ APK 可在真机 RG DDS 上作为 HOME 启动器运行，中文界面，双屏�
      `saves/nds/*.sav` 8 个、`DraStic/backup/*.dsv` 对应；`PSP/SAVEDATA` ↔ `saves/psp/SAVEDATA`；无 `saves/gba`
      （当前无 GBA ROM）；无 `banana/romsync.json`（未配对，双机实测待第二台机器/服务器）。
 
+8. **存档/同步互通修复（P0，2026-12-17 晚）**
+   - **GBA 归一到 `saves/gba/`**：`save_norm.cpp` 的 `raSaves` 按游戏系统/核心目录（`mGBA`、`gpSP`、`VBA*`）把 GBA
+     存档放入 `saves/gba/<g>.srm`；旧平铺 `saves/<g>.srm` 迁移（新者胜，旧文件进 `banana/save-backup`）；回写覆盖
+     RA 核心目录与平铺位置。
+   - **空存档/格式校验**：新增 `ui/src/save_adapt.h/.cpp`（`blankSave`、`cutFooter`、`wireOk`、`maxSave`、`adaptIn`）；
+     `sync.cpp` 上传前拒空白存档与尺寸不合法的文件，下载校验 MD5 后做 footer 剪切 / GBA 时钟剥离 / 尺寸校验再写入。
+   - **RomM 5.4+ 存档槽同步**：`sync.cpp` 的 `Romm` 后端按 `/api/heartbeat` 版本选择 slot 同步（≥5.4 且有
+     `device_id`）：按 L/S/A 三个 MD5 决策，`GET /api/saves?slot=…`、上传带 `slot`/`device_id`/`emulator`/
+     `content_hash`、`/downloaded` 确认与 409 重列；一致时记 `slots`，两边都变时记 `conflicts` 保留两边。
+     `romsync.json` 读写 `stateVersion: 2`、`slots`/`conflicts`/`held`/`queue`（不再丢原版字段）；设置新增
+     `homesync_slot`、`homesync_slot_name`（Settings > Network > Home server > Save slot，含中文翻译）。
+   - **验证（RG DS 真机，`run-as` 运行 `lib/arm64/libbanana_sync.so` + 本机 mock RomM，`adb reverse`）**：
+     5.4.1：空槽上传、空白存档不上传、带 DeSmuME footer 的槽头下载为 raw、GBA 归一/上传/平铺副本删除、空槽下载到
+     `saves/gba/`、冲突保留两边、二次同步幂等、本地改动上传与服务器新版本下载；5.3.0：旧接口 footer 剪切下载、
+     空白存档不上传。APK 重新编译并安装，启动器启动无报错。
+   - 未移植：vault/journal 与 Saves 页 `resolve`/`restore`、queue 离线待传、`negotiate` 会话、旧无 slot 行一次性
+     迁移、`homesync_launch`、单游戏 `--rom`；冲突目前只记录不动两边（见 `romsync.json` 的 `conflicts`）。
+
 ### 真机验证（RG DDS，中文界面）
 
 - 插件：5 行开关显示与中文；切换 Syncthing/文件共享的配置写入、进程/端口停止、重启门控均符合预期（测试行已清）。
@@ -113,11 +131,12 @@ adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
 
 ## 路线图（未完成）
 
-- [ ] **存档/同步互通**：只读对比已完成（见 [`docs/ANDROID-INTEROP.md`](ANDROID-INTEROP.md)）。待做：
-  - [ ] P0-2 GBA 存档归一到 `saves/gba/`（`save_norm.cpp`）。
-  - [ ] P0-3/4 空存档检测、footer 剪切、扩展名/尺寸校验与下载上限（移植 `save_adapt` 规则）。
-  - [ ] P0-1 RomM 5.4+ slot 同步移植（`sync_romm` slots、`stateVersion 2`、`homesync_slot*` 设置）。
-  - [ ] P1 NDS 一致性记录、DraStic 路径大小写、`romsync.json` 字段保留。
+- [x] **存档/同步互通 P0 修复**：只读对比（[`docs/ANDROID-INTEROP.md`](ANDROID-INTEROP.md)）已完成；
+  - [x] P0-2 GBA 存档归一到 `saves/gba/`（`save_norm.cpp`）。
+  - [x] P0-3/4 空存档检测、footer 剪切、扩展名/尺寸校验（`save_adapt.h/.cpp` + `sync.cpp`）。
+  - [x] P0-1 RomM 5.4+ slot 同步移植（`stateVersion 2`、`homesync_slot*` 设置；模拟 RomM 5.4.1/5.3.0 真机验证）。
+  - [ ] P1 NDS 双模拟器一致性（按内容 MD5）、DraStic 路径大小写；`romsync.json` 字段保留已完成。
+  - [ ] 冲突 `resolve`/vault/journal/queue/`homesync_launch`（0.8 剩余同步特性，P2）。
   - [ ] 双机实测（安卓 ↔ BananaOS 原版，需第二台机器或已配对 RomM/Romhost 服务器）。
 - [ ] 上游 0.7/0.8 功能按插件回移：随机游戏、Home row 改版、新版刮削页、家长控制、按游戏配置等。
 - [ ] 持续补齐 `GameInfo` 元数据（marquee / developer / publisher / players / esrb），让 Plaza 文库页完整显示。

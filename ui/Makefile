@@ -52,8 +52,8 @@ banana-scrape: src/scrape.cpp
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $< -lpthread -ldl
 
 # home server sync (Settings > Network > Home server): Romhost and RomM, games, box art and saves
-banana-sync: src/sync.cpp src/sync_util.h src/json.cpp src/json.h
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ src/sync.cpp src/json.cpp -ldl
+banana-sync: src/sync.cpp src/sync_util.h src/save_adapt.h src/save_adapt.cpp src/json.cpp src/json.h
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ src/sync.cpp src/save_adapt.cpp src/json.cpp -ldl
 
 # LinkSave's sync helper (Network > LinkSave): the add-on's sync script, running LinkSave's CLI (BANANA_LINKSAVE_BIN)
 banana-linksave: src/linksave.cpp

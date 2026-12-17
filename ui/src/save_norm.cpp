@@ -208,6 +208,28 @@ namespace banana
 			}
 			// the RetroArch folder a save belongs in: the core folder already holding that name, else the one its
 			// system's core uses, else flat ("" flat)
+			// GBA saves live in saves/gba/ (BananaOS 0.8's run-retroarch points every GBA core there); the GBA cores
+			// RetroArch names as folders are mGBA, gpSP and the older VBA cores
+			bool isGbaCore(const std::string& name)
+			{
+				static const std::set<std::string> cores = { "mGBA", "gpSP", "VBA Next", "VBA-M", "Beetle GBA", "vba_next" };
+				return cores.count(name) > 0;
+			}
+			// where a save under RetroArch/saves (rel: its name, or its core/system folder and name) belongs under
+			// saves/: GBA games' saves in saves/gba/<name> as BananaOS keeps them, everything else as it is
+			std::string saveRel(const std::string& root, const std::string& rel, const std::string& name)
+			{
+				size_t s = rel.find('/');
+				if (s != std::string::npos)
+				{
+					std::string top = rel.substr(0, s);
+					if (top == "gba" || isGbaCore(top)) return "gba/" + name;
+					if (systemDir(root, top)) return rel;
+				}
+				std::string sys = systemOfGame(root, stemOf(name));
+				if (sys == "gba") return "gba/" + name;
+				return rel;
+			}
 			void raTargets(const std::string& root, const std::string& rel, const std::string& name, std::set<std::string>& targets)
 			{
 				std::string ra = root + "/RetroArch/saves";
@@ -226,6 +248,13 @@ namespace banana
 				{
 					sys = systemOfGame(root, stemOf(name));
 				}
+				if (sys == "gba")
+				{
+					// (every GBA core the phone may run: mGBA, gpSP; also the gba system folder some setups use)
+					targets.insert(ra + "/mGBA/" + name);
+					targets.insert(ra + "/gpSP/" + name);
+					targets.insert(ra + "/gba/" + name);
+				}
 				std::string core = coreDirForSystem(sys);
 				if (!core.empty()) targets.insert(ra + "/" + core + "/" + name);
 				targets.insert(ra + "/" + name);	// (flat too: RetroArch with core sorting off reads it there)
@@ -234,26 +263,41 @@ namespace banana
 			{
 				std::string ra = root + "/RetroArch/saves";
 				if (!isDir(ra)) return;
+				std::string saves = root + "/saves";
+				// a flat saves/<name> of a GBA game (an earlier Android run's flattening): moved into saves/gba/
+				if (isDir(saves))
+				{
+					for (const auto& n : listDir(saves))
+					{
+						std::string p = saves + "/" + n;
+						if (isDir(p) || skipName(n)) continue;
+						if (systemOfGame(root, stemOf(n)) != "gba") continue;
+						std::string dst = saves + "/gba/" + n;
+						newerTo(root, p, dst, st, true);
+						// (the flat copy goes once the canonical one holds the newest: keeping both would sync one game twice)
+						Info di = finfo(dst);
+						if (di.ok) unlink(p.c_str());
+					}
+				}
 				// ingest: every file in RetroArch/saves, a core folder's flattened (a system folder like gba kept)
 				std::vector<std::pair<std::string, std::string>> srcs;	// source -> relative under saves/
 				for (const auto& n : listDir(ra))
 				{
 					if (skipName(n)) continue;
 					std::string p = ra + "/" + n;
-					if (finfo(p).ok) { srcs.push_back({ p, n }); continue; }
+					if (finfo(p).ok) { srcs.push_back({ p, saveRel(root, n, n) }); continue; }
 					if (!isDir(p) || n == "cdata") continue;
-					bool sys = systemDir(root, n);
+					bool sys = systemDir(root, n) || n == "gba";
 					for (const auto& f : listDir(p))
 					{
 						if (skipName(f)) continue;
 						std::string fp = p + "/" + f;
 						if (!finfo(fp).ok) continue;
-						srcs.push_back({ fp, (sys ? n + "/" : "") + f });
+						srcs.push_back({ fp, saveRel(root, (sys ? n + "/" : "") + f, f) });
 					}
 				}
-				for (const auto& s : srcs) newerTo(root, s.first, root + "/saves/" + s.second, st, true);
+				for (const auto& s : srcs) newerTo(root, s.first, saves + "/" + s.second, st, true);
 				// distribute: canonical saves (not the DS/PSP ones) to RetroArch's folders
-				std::string saves = root + "/saves";
 				std::vector<std::string> rels;
 				walkFiles(saves, "", 1, rels);
 				for (const auto& rel : rels)
@@ -261,6 +305,8 @@ namespace banana
 					if (rel.compare(0, 4, "nds/") == 0 || rel.compare(0, 4, "psp/") == 0) continue;
 					std::string name = baseOf(rel);
 					if (endsWith(lower(name), ".dsv")) continue;
+					// (a flat GBA save that couldn't be moved yet: its canonical copy is what is distributed)
+					if (rel.find('/') == std::string::npos && systemOfGame(root, stemOf(name)) == "gba") continue;
 					std::string canon = saves + "/" + rel;
 					Info ci = finfo(canon);
 					if (!ci.ok) continue;

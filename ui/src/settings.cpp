@@ -1296,6 +1296,9 @@ namespace banana
 		add(HS, "phone", "Save states", "Whether save states sync too.",
 			menu, "homesync_states", { "Off", "On" }, { "off", "on" });
 		items.back().hints = { "Only the games' own saves.", "Save states too (RomM). Quick-resume states never sync." };
+		add(HS, "phone", "Save slot", "The RomM save slot every game's saves sync with (RomM 5.4 and newer). Use the same slot name on every handheld that shares a game's saves; a custom name is homesync_slot_name in settings.conf.",
+			menu, "homesync_slot", { "Autosave", "Custom name" }, { "autosave", "custom" });
+		items.back().hints = { "RomM's default slot, shared with its own page.", "A slot named in settings.conf (homesync_slot_name)." };
 #ifdef __ANDROID__
 		// where the Android emulators keep their saves on the card, and what Banana keeps in step with saves/ (save_norm.cpp)
 		add(HS, "phone", "Emulator saves", "Where each emulator on this handheld keeps its saves, and how Banana keeps them in step with saves/ (the home server syncs that): RetroArch, DraStic, melonDS and PPSSPP are brought together; AetherSX2, DuckStation and Azahar aren't.",

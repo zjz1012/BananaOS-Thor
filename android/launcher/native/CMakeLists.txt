@@ -69,7 +69,7 @@ target_link_options(banana PRIVATE "-Wl,--no-undefined" "-Wl,-z,max-page-size=16
 # arm64 executable that the app runs (its own process, as on the image: the menu spawns it and reads its "status" and
 # other lines). Packaged in lib/arm64 as libbanana_sync.so so the platform installs it executable (Core.java's
 # BANANA_SYNC); libcurl is the system's (/system/lib64/libcurl.so, sync.cpp's Curl::load).
-add_executable(banana_sync "${UI}/src/sync.cpp" "${UI}/src/json.cpp" "${UI}/src/save_norm.cpp")
+add_executable(banana_sync "${UI}/src/sync.cpp" "${UI}/src/json.cpp" "${UI}/src/save_norm.cpp" "${UI}/src/save_adapt.cpp")
 target_include_directories(banana_sync PRIVATE "${UI}/src")
 target_compile_options(banana_sync PRIVATE -O2 -fPIE -Wall -Wno-unused-function -Wno-unused-variable -Wno-sign-compare -Wno-format-truncation)
 target_link_libraries(banana_sync PRIVATE dl m)

@@ -3472,3 +3472,9 @@ settings		Game saves synced both ways with a computer or another handheld runnin
 settings		The card on your network as web pages in a browser: browse, download and upload files. Off: the File sharing page is hidden and the server is stopped.	在浏览器里通过网页访问存储卡：浏览、下载和上传文件。关闭后：文件共享页面会隐藏，服务器也会停止。
 settings		Box art is off in Settings > System > Plugins.	封面刮削已在 设置 > 系统 > 插件 中关闭。
 settings		File sharing is off in Settings > System > Plugins.	文件共享已在 设置 > 系统 > 插件 中关闭。
+settings		Save slot	存档槽
+settings		The RomM save slot every game's saves sync with (RomM 5.4 and newer). Use the same slot name on every handheld that shares a game's saves; a custom name is homesync_slot_name in settings.conf.	每款游戏的存档所同步到的 RomM 存档槽（RomM 5.4 及以上）。需要共享游戏存档的每台掌机请使用相同的槽名；自定义名称写在 settings.conf 的 homesync_slot_name 中。
+settings		Autosave	自动存档槽
+settings		Custom name	自定义名称
+settings		RomM's default slot, shared with its own page.	RomM 的默认槽，与 RomM 网页端共用。
+settings		A slot named in settings.conf (homesync_slot_name).	在 settings.conf（homesync_slot_name）中命名的槽。

@@ -22,6 +22,7 @@
 // (the state lists them with their hashes; a file of the user's at the same path is left alone and reported);
 // downloads go to <file>.part, are checked, then renamed; gamelist.xml is merged; saves never sync while a game runs.
 #include "json.h"
+#include "save_adapt.h"
 #include "sync_util.h"
 #ifdef __ANDROID__
 #include "save_norm.h"
@@ -47,6 +48,7 @@
 #include <unistd.h>
 
 using namespace bsync;
+using namespace banana::saveadapt;
 using banana::JVal;
 using banana::JPtr;
 
@@ -56,6 +58,23 @@ namespace
 	std::string ROOT = "/data", ROMS, CONF, SETTINGS, SYSTEMS, RUN, STATUS;
 	bool dryRun = false, verbose = false;
 	bool tlsVerify = true;	// homesync_tls = off: a Home server's certificate taken unchecked (a name on the LAN, no CA for it)
+	std::string saveSlot = "autosave";	// RomM 5.4's slot every game's save syncs with (homesync_slot, homesync_slot_name)
+	// a version such as "5.4.1" (or "v5.4.0-beta.2") at least major.minor.patch; one that isn't a number ("development",
+	// a build from RomM's own branch) counts as new
+	bool versionAtLeast(const std::string& v, int major, int minor, int patch)
+	{
+		size_t i = v.size() && (v[0] == 'v' || v[0] == 'V') ? 1 : 0;
+		if (i >= v.size() || !isdigit((unsigned char)v[i])) return true;
+		int got[3] = { 0, 0, 0 };
+		for (int k = 0; k < 3 && i < v.size() && isdigit((unsigned char)v[i]); k++)
+		{
+			while (i < v.size() && isdigit((unsigned char)v[i])) got[k] = got[k] * 10 + (v[i++] - '0');
+			if (i < v.size() && v[i] == '.') i++; else break;
+		}
+		int want[3] = { major, minor, patch };
+		for (int k = 0; k < 3; k++) if (got[k] != want[k]) return got[k] > want[k];
+		return true;
+	}
 
 	// ---- the status line the menu reads ---------------------------------------------------------------------------
 	std::string statusLine;
@@ -133,6 +152,8 @@ namespace
 		}
 		vprintf(fmt, a); va_end(a); printf("\n"); fflush(stdout);
 	}
+
+	void addNote(std::string& note, const std::string& s) { note += (note.empty() ? "" : "; ") + s; }
 
 	// ---- files --------------------------------------------------------------------------------------------------------
 	bool exists(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; }
@@ -499,9 +520,18 @@ namespace
 	// The same file romsync.py (Romhost's reference client) keeps: server, token, device, name, state{files,gamelist,
 	// etag}, saves{path: {version, sha1}}, so either can carry on from the other. backend says which server it is.
 	struct SaveSt { double version = 0; std::string hash, server; };	// romm: version = the save's id, hash its MD5, server its updated_at
+	// RomM's save slots (stateVersion 2), keyed "<rom id>/<slot>", the same records BananaOS 0.8 keeps: the version
+	// both sides last held (its MD5, the server's id, the card's save it was for; wire: the server's MD5 when the card
+	// holds the same save in another form, a DraStic .dsv taken as its raw .sav)
+	struct SlotSt { std::string md5, rel; long long saveId = 0; std::string wire; bool lost = false; };
+	// a save this handheld holds back for its owner (a conflict: both kept; or one it won't take or send by itself)
+	struct SlotNote { std::string rel, why, localMd5, serverMd5, device, updated, vault; long long saveId = 0; std::string rom; bool outside = false; };
+	// a save waiting to be sent, under its slot's key; or "rom:<roms-relative path>" for a game never synced from
+	// this card (kept from 0.8's file so an older/newer client's entries are preserved)
+	struct QueueSt { std::string md5, vault; double since = 0; std::string rel; bool sd2 = false; };
 	struct Conf
 	{
-		std::string backend = "romhost", server, token, device, name, serverName, etag, last;
+		std::string backend = "romhost", server, token, device, name, serverName, serverVersion, etag, last;
 		bool deviceNum = false;	// Romhost's device id is a number
 		std::map<std::string, std::string> files;					// roms-relative path -> the hash it had when written
 		std::map<std::string, std::string> where;					// a file of files' on the second SD card -> "sd2" (absent: this card)
@@ -509,6 +539,10 @@ namespace
 																	// (the second SD card's: "@sd2/<folder>")
 		std::map<std::string, SaveSt> saves;						// data-relative path -> as of the last sync
 		std::map<std::string, SaveSt> states;						// RomM's states (Romhost keeps them with the saves)
+		int stateVersion = 1;										// 2: RomM's saves by slot (as BananaOS 0.8)
+		std::map<std::string, SlotSt> slots;
+		std::map<std::string, SlotNote> conflicts, held;
+		std::map<std::string, QueueSt> queue;
 		double lastTime = 0;
 		bool paired() const { return !server.empty() && !token.empty(); }
 	};
@@ -524,13 +558,29 @@ namespace
 			out[kv.first] = s;
 		}
 	}
+	void readNotes(const JVal* j, std::map<std::string, SlotNote>& out)
+	{
+		if (!j || !j->isObj()) return;
+		for (auto& kv : j->obj)
+		{
+			if (!kv.second->isObj()) continue;
+			SlotNote n;
+			n.rel = kv.second->str("path"); n.why = kv.second->str("why"); n.localMd5 = kv.second->str("local_md5");
+			n.saveId = (long long)kv.second->num("save_id"); n.serverMd5 = kv.second->str("server_md5");
+			n.device = kv.second->str("device"); n.updated = kv.second->str("updated_at"); n.vault = kv.second->str("vault");
+			n.rom = kv.second->str("rom"); n.outside = kv.second->flag("outside");
+			out[kv.first] = n;
+		}
+	}
 	Conf loadConf()
 	{
 		Conf c;
 		JPtr j = banana::readJsonFile(CONF);
+		if ((!j || !j->isObj()) && exists(CONF + ".new")) j = banana::readJsonFile(CONF + ".new");
 		if (!j || !j->isObj()) return c;
 		c.backend = j->str("backend", "romhost");
 		c.server = j->str("server"); c.token = j->str("token"); c.name = j->str("name"); c.serverName = j->str("serverName");
+		c.serverVersion = j->str("serverVersion");
 		c.last = j->str("last"); c.lastTime = j->num("lastTime");
 		if (const JVal* d = j->get("device")) { c.deviceNum = d->isNum(); c.device = d->isNum() ? fmtNum(d->n) : d->s; }
 		if (const JVal* st = j->get("state"))
@@ -552,6 +602,21 @@ namespace
 		}
 		readSaves(j->get("saves"), c.saves);
 		readSaves(j->get("states"), c.states);
+		c.stateVersion = (int)j->num("stateVersion", 1);
+		if (const JVal* sl = j->get("slots")) if (sl->isObj())
+			for (auto& kv : sl->obj)
+			{
+				if (!kv.second->isObj()) continue;
+				c.slots[kv.first] = { kv.second->str("md5"), kv.second->str("path"), (long long)kv.second->num("save_id"), kv.second->str("server_md5"), kv.second->flag("lost") };
+			}
+		readNotes(j->get("conflicts"), c.conflicts);
+		readNotes(j->get("held"), c.held);
+		if (const JVal* qu = j->get("queue")) if (qu->isObj())
+			for (auto& kv : qu->obj)
+			{
+				if (!kv.second->isObj()) continue;
+				c.queue[kv.first] = { kv.second->str("md5"), kv.second->str("vault"), kv.second->num("since"), kv.second->str("path"), kv.second->flag("sd2") };
+			}
 		return c;
 	}
 	std::string savesJson(const std::map<std::string, SaveSt>& m, bool md5)
@@ -567,12 +632,26 @@ namespace
 		}
 		return o + (first ? "}" : "\n }");
 	}
+	std::string notesJson(const std::map<std::string, SlotNote>& m)
+	{
+		std::string o = "{";
+		bool first = true;
+		for (auto& kv : m)
+		{
+			const SlotNote& n = kv.second;
+			o += std::string(first ? "\n" : ",\n") + "  " + jsonStr(kv.first) + ": {\"path\": " + jsonStr(n.rel) + (n.why.empty() ? "" : ", \"why\": " + jsonStr(n.why)) +
+				", \"local_md5\": " + jsonStr(n.localMd5) + ", \"save_id\": " + std::to_string(n.saveId) + ", \"server_md5\": " + jsonStr(n.serverMd5) +
+				", \"device\": " + jsonStr(n.device) + ", \"updated_at\": " + jsonStr(n.updated) + ", \"vault\": " + jsonStr(n.vault) + (n.rom.empty() ? "" : ", \"rom\": " + jsonStr(n.rom)) + (n.outside ? ", \"outside\": true" : "") + "}";
+			first = false;
+		}
+		return o + (first ? "}" : "\n }");
+	}
 	bool saveConf(const Conf& c)
 	{
 		if (dryRun) return true;
 		std::string o = "{\n \"backend\": " + jsonStr(c.backend) + ",\n \"server\": " + jsonStr(c.server) + ",\n \"token\": " + jsonStr(c.token) +
 			",\n \"device\": " + (c.deviceNum && !c.device.empty() ? c.device : jsonStr(c.device)) + ",\n \"name\": " + jsonStr(c.name) +
-			",\n \"serverName\": " + jsonStr(c.serverName) + ",\n \"last\": " + jsonStr(c.last) + ",\n \"lastTime\": " + fmtNum(c.lastTime) +
+			",\n \"serverName\": " + jsonStr(c.serverName) + ",\n \"serverVersion\": " + jsonStr(c.serverVersion) + ",\n \"last\": " + jsonStr(c.last) + ",\n \"lastTime\": " + fmtNum(c.lastTime) +
 			",\n \"state\": {\"etag\": " + jsonStr(c.etag) + ", \"files\": {";
 		bool first = true;
 		for (auto& kv : c.files) { o += std::string(first ? "\n  " : ",\n  ") + jsonStr(kv.first) + ": " + jsonStr(kv.second); first = false; }
@@ -592,7 +671,29 @@ namespace
 			o += "]";
 			first = false;
 		}
-		o += "}},\n \"saves\": " + savesJson(c.saves, c.backend == "romm") + ",\n \"states\": " + savesJson(c.states, true) + "\n}\n";
+		o += "}},\n \"saves\": " + savesJson(c.saves, c.backend == "romm") + ",\n \"states\": " + savesJson(c.states, true);
+		if (c.stateVersion >= 2)
+		{
+			o += ",\n \"stateVersion\": " + std::to_string(c.stateVersion) + ",\n \"slots\": {";
+			first = true;
+			for (auto& kv : c.slots)
+			{
+				o += std::string(first ? "\n  " : ",\n  ") + jsonStr(kv.first) + ": {\"md5\": " + jsonStr(kv.second.md5) + ", \"save_id\": " + std::to_string(kv.second.saveId) + ", \"path\": " + jsonStr(kv.second.rel) +
+					(kv.second.wire.empty() ? "" : ", \"server_md5\": " + jsonStr(kv.second.wire)) + (kv.second.lost ? ", \"lost\": true" : "") + "}";
+				first = false;
+			}
+			o += first ? "}" : "\n }";
+		}
+		o += ",\n \"conflicts\": " + notesJson(c.conflicts) + ",\n \"held\": " + notesJson(c.held) + ",\n \"queue\": {";
+		first = true;
+		for (auto& kv : c.queue)
+		{
+			o += std::string(first ? "\n  " : ",\n  ") + jsonStr(kv.first) + ": {\"md5\": " + jsonStr(kv.second.md5) + ", \"vault\": " + jsonStr(kv.second.vault) + ", \"since\": " + fmtNum(kv.second.since) +
+				(kv.second.rel.empty() ? "" : ", \"path\": " + jsonStr(kv.second.rel)) + (kv.second.sd2 ? ", \"sd2\": true" : "") + "}";
+			first = false;
+		}
+		o += first ? "}" : "\n }";
+		o += "\n}\n";
 		std::string tmp = CONF + ".new";
 		mkdirs(dirOf(CONF));
 		int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);	// (the token: only root reads it)
@@ -714,6 +815,82 @@ namespace
 		}
 		return m;
 	}
+	// ---- what a save's system is and where its canonical file lives (BananaOS 0.8's layout) ---------------------------
+	// saves/nds/<stem>.sav, saves/gba/<stem>.srm, saves/<stem>.srm for the other RetroArch systems (flat)
+	std::string saveExtOf(const std::string& system)
+	{
+		if (system == "nds") return "sav";
+		static const std::set<std::string> srm = { "gba", "gb", "gbc", "nes", "snes", "megadrive", "n64", "pce", "virtualboy", "pokemini",
+			"mastersystem", "segacd", "gamegear", "sega32x", "saturn", "c64", "zxspectrum", "psx" };
+		return srm.count(system) ? "srm" : "";
+	}
+	std::string canonicalSaveRel(const std::string& system, const std::string& stem, const std::string& fallbackName = "")
+	{
+		std::string ext = saveExtOf(system);
+		if (ext.empty() && !fallbackName.empty()) { ext = extOf(fallbackName); if (ext.empty()) ext = "srm"; }
+		if (ext.empty() || stem.empty()) return "";
+		std::string folder = system == "nds" ? "nds/" : system == "gba" ? "gba/" : "";
+		return "saves/" + folder + stem + "." + ext;
+	}
+	// the system a save file on the card belongs to: its folder under saves/, a RetroArch core folder's name, or for a
+	// flat saves/<name> the ROM on the card with that stem
+	std::string saveSystemOfRel(const std::string& rel)
+	{
+		std::string folder = saveFolder(rel);
+		if (!folder.empty())
+		{
+			static const std::map<std::string, std::string> cores = {
+				{ "mGBA", "gba" }, { "gpSP", "gba" }, { "VBA Next", "gba" }, { "VBA-M", "gba" }, { "Beetle GBA", "gba" },
+				{ "FCEUmm", "nes" }, { "Snes9x", "snes" }, { "Gambatte", "gb" }, { "Mupen64Plus-Next", "n64" },
+				{ "SwanStation", "psx" }, { "PCSX-ReARMed", "psx" }, { "PicoDrive", "megadrive" }, { "Genesis Plus GX", "megadrive" },
+				{ "Beetle PCE Fast", "pce" }, { "Beetle VB", "virtualboy" },
+			};
+			auto it = cores.find(folder);
+			return it != cores.end() ? it->second : folder;
+		}
+		std::string stem = stemOf(baseOf(rel));
+		DIR* d = opendir((ROOT + "/roms").c_str());
+		if (!d) return "";
+		std::string found;
+		while (dirent* e = readdir(d))
+		{
+			std::string sys = e->d_name;
+			if (sys[0] == '.') continue;
+			DIR* sd = opendir((ROOT + "/roms/" + sys).c_str());
+			if (!sd) continue;
+			while (dirent* f = readdir(sd))
+			{
+				std::string n = f->d_name;
+				if (n[0] == '.') continue;
+				std::string l = extOf(n);
+				if (l == "sav" || l == "srm" || l == "dsv" || l == "state") continue;
+				if (stemOf(n) == stem) { found = sys; break; }
+			}
+			closedir(sd);
+			if (!found.empty()) break;
+		}
+		closedir(d);
+		return found;
+	}
+	// the emulator a save goes to RomM as (BananaOS 0.8's labels: melonds for the DS, a RetroArch core's name else)
+	std::string emulatorLabel(const std::string& system)
+	{
+		if (system == "nds") return "melonds";
+		if (system == "gba" || system == "gb" || system == "gbc" || system == "nes" || system == "snes" || system == "n64" || system == "psx" || system == "megadrive" || system == "pce")
+		{
+			std::string core = readConf(SETTINGS)["core." + system];
+			if (core.empty())
+			{
+				static const std::map<std::string, std::string> dflt = { { "gba", "mgba" }, { "gb", "gambatte" }, { "gbc", "gambatte" }, { "nes", "fceumm" },
+					{ "snes", "snes9x" }, { "n64", "mupen64plus" }, { "psx", "pcsx_rearmed" }, { "megadrive", "genesis_plus_gx" }, { "pce", "mednafen_pce_fast" } };
+				auto it = dflt.find(system);
+				core = it == dflt.end() ? "retroarch" : it->second;
+			}
+			return lower(core);
+		}
+		return "retroarch";
+	}
+
 	// BananaOS: DraStic's .dsv and BananaDS's .sav brought together first (the .sav is the one that syncs). Only on the
 	// card's own /data (nds-saves knows no other root)
 	void ndsSavesFirst()
@@ -1153,30 +1330,408 @@ namespace
 			out = *c1[0];
 			return true;
 		}
+		// RomM's version as it is now (updated since the pairing, perhaps). sendOk: 5.4 or newer, whose slots the saves
+		// sync by (BananaOS 0.8). Before 5.4 there are none: a save is one row per file name and emulator, written over
+		// in place, so its saves sync by sync() below, each way by content.
+		bool sendOk = true;
+		bool checkVersion(std::string& err)
+		{
+			sendOk = c.serverVersion.empty() || versionAtLeast(c.serverVersion, 5, 4, 0);	// (as last known, should it not answer)
+			Resp r = call("GET", "/api/heartbeat");
+			if (r.code == 0) { err = r.error(); return false; }
+			JPtr j = r.code == 200 ? r.json() : nullptr;
+			const JVal* sys = j ? j->get("SYSTEM") : nullptr;
+			if (sys && !sys->str("VERSION").empty() && sys->str("VERSION") != c.serverVersion)
+			{
+				c.serverVersion = sys->str("VERSION");
+				c.serverName = "RomM " + c.serverVersion;
+				saveConf(c);
+			}
+			sendOk = c.serverVersion.empty() || versionAtLeast(c.serverVersion, 5, 4, 0);
+			return true;
+		}
+		// the card's copy of a server ROM (roms-relative; "" when it has none on either card)
+		std::string onCard(const RommRom& r) const
+		{
+			std::string rel = r.folder + "/" + r.fsName;
+			if (exists(ROMS + "/" + rel)) return rel;
+			std::string sd2 = sd2Roms();
+			return !sd2.empty() && exists(sd2 + "/" + rel) ? rel : "";
+		}
 		bool saves(bool statesToo, int& up, int& down, int& conflicts, std::vector<std::string>& errors, std::string& note) override
 		{
 			std::string err;
+			if (!checkVersion(err)) { errors.push_back("saves: " + err); return false; }
 			if (!list(skip, err)) { errors.push_back("saves: " + err); return false; }
 			ndsSavesFirst();
 			auto local = localSaves(statesToo);
-			bool ok = sync("save", local, c.saves, up, down, conflicts, errors);
+			// (RomM 5.4+ with this card registered as a device: the saves by slot, as BananaOS 0.8 does; a server before
+			// 5.4, or a card with no device: the old one row per name)
+			bool ok = sendOk && !c.device.empty() ? slots(local, up, down, conflicts, errors, note) : sync("save", local, c.saves, up, down, conflicts, errors);
 			if (statesToo) ok &= sync("state", local, c.states, up, down, conflicts, errors);
-			(void)note;
 			return ok;
+		}
+		// the MD5 the server has for a save: the listing's, else the save's own record
+		template <class S> std::string serverHash(const std::string& api, const S& s)
+		{
+			if (!s.hash.empty()) return s.hash;
+			Resp r = call("GET", api + "/" + std::to_string(s.id));
+			JPtr j = r.code == 200 ? r.json() : nullptr;
+			return j && j->isObj() ? lower(j->str("content_hash")) : "";
+		}
+		// a server save fetched, checked against its MD5, adapted to this handheld's form (footer cut, GBA clock
+		// stripped, sizes checked), refused when blank or not this system's: "" and data filled when taken
+		bool takeServerSave(const std::string& system, const std::string& rel, long long id, const std::string& updated, const std::string& want,
+			const std::string& dev, std::string& data, std::string& why, std::vector<std::string>& errors)
+		{
+			std::string p = ROOT + "/" + rel, dl = RUN + "/sync-dl." + std::to_string(getpid()), err, got;
+			if (want.empty()) { errors.push_back(baseOf(p) + ": the server gives no checksum for it, not taken"); return false; }
+			std::string url = c.server + "/api/saves/" + std::to_string(id) + "/content?optimistic=false" + (dev.empty() ? "" : "&" + dev);
+			if (!fetchTo(url, auth(), dl, -1, "md5", want, err, &got)) { unlink(dl.c_str()); errors.push_back(baseOf(p) + ": " + err); return false; }
+			bool ok;
+			data = readFile(dl, &ok);
+			unlink(dl.c_str());
+			if (!ok) { errors.push_back(baseOf(p) + ": can't read the download"); return false; }
+			long long max = maxSave(system);
+			if (max >= 0 && (long long)data.size() > max) { why = "larger than any save of its system"; return false; }
+			if (blankSave(data, saveFolder(rel))) { why = "blank on the server"; return false; }
+			std::string local = exists(p) ? readFile(p) : "";
+			bool sized = !local.empty() && !blankSave(local, saveFolder(rel));
+			why = adaptIn(system, data, sized ? &local : nullptr);
+			if (!why.empty()) return false;
+			if (blankSave(data, saveFolder(rel))) { why = "blank on the server"; return false; }
+			return true;
+		}
+		// ---- RomM's save slots (5.4 and newer): each game's save is a slot of its ROM (saveSlot, autosave by default),
+		// a version per change, shared with the other devices that play it. Decided by content alone from three MD5s:
+		// L the card's save, S the slot's head, A the version both sides last held (romsync.json's slots). Only one side
+		// moved from A: that side's goes to the other. Both moved, or the card never agreed and holds other bytes: held
+		// (both kept), until its owner says which. No clock is compared and nothing is overwritten on the server.
+		struct Head { long long id = 0, size = -1; time_t t = 0; std::string name, hash, updated, device; bool current = false; };
+		static time_t isoTime(const std::string& s)
+		{
+			struct tm tmv = {};
+			return strptime(s.substr(0, 19).c_str(), "%Y-%m-%dT%H:%M:%S", &tmv) ? timegm(&tmv) : 0;
+		}
+		std::string devQ() const { return "device_id=" + urlEsc(c.device); }
+		// each of these ROMs' slot head, from the slot's versions as RomM lists them (in no order)
+		bool listHeads(const std::vector<long long>& ids, std::map<long long, Head>& heads, std::string& err)
+		{
+			for (size_t a = 0; a < ids.size(); a += 100)
+			{
+				std::set<long long> scope(ids.begin() + a, ids.begin() + std::min(ids.size(), a + 100));
+				std::string q = "/api/saves?slot=" + urlEsc(saveSlot) + "&" + devQ();
+				for (long long id : scope) q += "&rom_ids=" + std::to_string(id);
+				Resp r = call("GET", q);
+				if (r.code != 200) { err = "saves: " + r.error(); return false; }
+				JPtr j = r.json();
+				if (!j || !j->isArr()) { err = "the server's saves can't be read"; return false; }
+				for (auto& s : j->arr)
+				{
+					long long rid = (long long)s->num("rom_id");
+					if (!scope.count(rid)) continue;
+					if (s->str("slot") != saveSlot || s->flag("missing_from_fs")) continue;
+					Head h;
+					h.id = (long long)s->num("id"); h.updated = s->str("updated_at"); h.t = isoTime(h.updated);
+					if (s->get("file_size_bytes")) h.size = (long long)s->num("file_size_bytes");
+					h.name = s->str("file_name"); h.hash = lower(s->str("content_hash"));
+					std::string origin;
+					if (const JVal* o = s->get("origin_device_id")) origin = o->isNum() ? fmtNum(o->n) : o->s;
+					if (const JVal* ds = s->get("device_syncs"))
+						if (ds->isArr())
+							for (auto& d : ds->arr)
+							{
+								const JVal* di = d->get("device_id");
+								std::string id = !di ? "" : di->isNum() ? fmtNum(di->n) : di->s;
+								if (!id.empty() && id == c.device) h.current = d->flag("is_current");
+								if (!id.empty() && id == origin) h.device = d->str("device_name");
+							}
+					Head& e = heads[rid];
+					if (!e.id || h.t > e.t || (h.t == e.t && h.id > e.id)) e = h;
+				}
+			}
+			return true;
+		}
+		bool confirm(const Head& h)
+		{
+			std::string b = "{\"device_id\": " + jsonStr(c.device) + ", \"content_hash\": " + jsonStr(h.hash) + "}";
+			Resp r = call("POST", "/api/saves/" + std::to_string(h.id) + "/downloaded", &b);
+			return r.code == 200;
+		}
+		void slotAgree(const std::string& key, const std::string& md5, const std::string& rel, long long id, const std::string& wire = "")
+		{
+			c.slots[key] = { md5, rel, id, wire };
+			c.queue.erase(key);
+		}
+		// a head this handheld won't take by itself: recorded with why, left on the server (nothing is deleted there)
+		void slotHold(const std::string& rel, const std::string& key, const std::string& L, const Head& h, const std::string& why, const std::string& rom)
+		{
+			c.held[key] = { rel, why, L, h.hash, h.device, h.updated, "", h.id, rom };
+			say("  not taken yet, %s: %s", why.c_str(), h.name.c_str());
+		}
+		// the card's save and the slot's head both real and other bytes: held, both kept. Not when the head, as this
+		// handheld would take it, is blank (Blank: no save, the card's may go) or the card's very save in another form
+		// (Same: a .dsv's raw save); NotTaken when this handheld can't take it at all
+		enum class Both { Held, Blank, Same, NotTaken, Failed };
+		enum class Look { Ok, Held, Error };
+		Look slotLook(Head& h, const RommRom& rom, const std::string& rel, const std::string& key, const std::string& L, std::vector<std::string>& errors)
+		{
+			long long max = maxSave(rom.folder);
+			if (max >= 0 && h.size > max) { slotHold(rel, key, L, h, "larger than any save of its system", onCard(rom)); return Look::Held; }
+			if (h.hash.empty()) h.hash = serverHash("/api/saves", h);
+			if (!wireOk(rom.folder, h.name, extOf(rel))) { slotHold(rel, key, L, h, "a format this handheld doesn't read", onCard(rom)); return Look::Held; }
+			if (h.hash.empty()) { errors.push_back(baseOf(rel) + ": the server gives no checksum for it, not taken"); return Look::Error; }
+			return Look::Ok;
+		}
+		Both slotConflict(const RommRom& rom, const std::string& rel, const std::string& key, const std::string& L, const Head& h, const std::string& romRel, std::vector<std::string>& errors)
+		{
+			if (dryRun) { say("  conflict %s", rel.c_str()); return Both::Held; }
+			std::string dl = RUN + "/sync-dl." + std::to_string(getpid()), err, got;
+			std::string url = c.server + "/api/saves/" + std::to_string(h.id) + "/content?optimistic=false&" + devQ();
+			if (!fetchTo(url, auth(), dl, -1, "md5", h.hash, err, &got)) { unlink(dl.c_str()); errors.push_back(baseOf(rel) + ": " + err); return Both::Failed; }
+			bool ok;
+			std::string data = readFile(dl, &ok), local = readFile(ROOT + "/" + rel);
+			unlink(dl.c_str());
+			if (!ok) { errors.push_back(baseOf(rel) + ": the server's copy can't be read"); return Both::Failed; }
+			std::string why = adaptIn(rom.folder, data, &local);
+			if (blankSave(data, saveFolder(rel))) return Both::Blank;
+			if (why.empty() && hashStr(data, "md5") == L) return Both::Same;
+			if (!why.empty()) { slotHold(rel, key, L, h, why, romRel); return Both::NotTaken; }
+			c.conflicts[key] = { rel, "", L, h.hash, h.device, h.updated, "", h.id, romRel };
+			c.queue.erase(key);
+			say("  conflict, both kept: %s (the server's stays in its slot, the card's here)", rel.c_str());
+			return Both::Held;
+		}
+		enum class Up { Sent, Same, Held, Format, Failed };
+		// the slot's head as the card's save: fetched to /run and checked, installed (adapted), then told to RomM as this
+		// device's (L: the card's save as it was decided on, "" for none)
+		bool slotDownload(const RommRom& rom, const std::string& rel, const std::string& key, const std::string& L, const Head& h, const std::string& romRel, std::vector<std::string>& errors)
+		{
+			std::string p = ROOT + "/" + rel;
+			if (dryRun) { say("  download %s", p.c_str()); return false; }
+			std::string data, why;
+			if (!takeServerSave(rom.folder, rel, h.id, h.updated, h.hash.empty() ? serverHash("/api/saves", h) : h.hash, devQ(), data, why, errors))
+			{
+				if (!why.empty() && why != "blank on the server") slotHold(rel, key, L, h, why, romRel);
+				else if (why == "blank on the server") say("  blank on the server, not taken: %s", baseOf(p).c_str());
+				return false;
+			}
+			std::string md5 = hashStr(data, "md5");
+			if (!writeAtomic(p, data)) { errors.push_back(baseOf(p) + ": can't write the save"); return false; }
+			slotAgree(key, md5, rel, h.id, md5 != h.hash ? h.hash : "");
+			if (!confirm(h)) errors.push_back(baseOf(p) + ": the server's newest version can't be marked seen");
+			say("  down %s", p.c_str());
+			saveConf(c);
+			return true;
+		}
+		// the card's save as the slot's next version (h: the head it goes over, confirmed first when this device hasn't
+		// seen it). Refused (409, a version came in since the listing): the slot looked at again, agreed when that
+		// version holds the same bytes, else held; never sent over it.
+		Up slotUpload(const RommRom& rom, const std::string& rel, const std::string& key, const std::string& L, const Head* h, const std::string& romRel, std::vector<std::string>& errors)
+		{
+			if (dryRun) { say("  upload %s", rel.c_str()); return Up::Sent; }
+			std::string p = ROOT + "/" + rel;
+			std::string snap = RUN + "/sync-upload." + std::to_string(getpid());
+			std::string body = readFile(p);
+			if (hashStr(body, "md5") != L || !writeAtomic(snap, body)) { errors.push_back(rel + ": changed while syncing, next time"); unlink(snap.c_str()); return Up::Failed; }
+			std::string whole = body, why = adaptIn(rom.folder, whole, nullptr);
+			if (!why.empty()) { errors.push_back(rel + ": " + why + ", not sent"); unlink(snap.c_str()); return Up::Failed; }
+			if (h && !h->current && !confirm(*h)) { errors.push_back(rel + ": the server's newest version can't be marked seen"); unlink(snap.c_str()); return Up::Failed; }
+			Req q; q.method = "POST"; q.headers = auth(); q.timeout = 0;
+			q.url = c.server + "/api/saves?rom_id=" + std::to_string(rom.id) + "&slot=" + urlEsc(saveSlot) + "&" + devQ() + "&emulator=" + urlEsc(emulatorLabel(rom.folder)) + "&content_hash=" + L;
+			q.fileParts.push_back({ "saveFile", snap });
+			q.partName = baseOf(rel);
+			std::map<long long, Head> now;
+			auto relist = [&]
+			{
+				std::string e;
+				now.clear();
+				if (listHeads({ rom.id }, now, e) && now.count(rom.id))
+				{
+					Head& nh = now[rom.id];
+					if (nh.hash.empty()) nh.hash = serverHash("/api/saves", nh);
+					return true;
+				}
+				unlink(snap.c_str());
+				errors.push_back(rel + ": changed on the server meanwhile, next time");
+				return false;
+			};
+			Resp r = http(q);
+			if (r.code == 409)
+			{
+				if (!relist()) return Up::Failed;
+				Head& nh = now[rom.id];
+				auto si = c.slots.find(key);
+				bool agreedHead = si != c.slots.end() && si->second.rel == rel && !si->second.lost && !nh.hash.empty() && (nh.hash == si->second.md5 || (!si->second.wire.empty() && nh.hash == si->second.wire));
+				if (agreedHead && confirm(nh))
+				{
+					say("  refused over the agreed version, marked seen and sent again: %s", rel.c_str());
+					r = http(q);
+					if (r.code == 409 && !relist()) return Up::Failed;
+				}
+			}
+			JPtr j = r.code == 409 ? nullptr : r.json();
+			if (r.code != 409 && ((r.code != 200 && r.code != 201) || !j || !j->isObj()))
+			{
+				unlink(snap.c_str());
+				errors.push_back(rel + ": " + r.error());
+				saveConf(c);
+				return Up::Failed;
+			}
+			unlink(snap.c_str());
+			if (r.code == 409)
+			{
+				Head& nh = now[rom.id];
+				Look lk = slotLook(nh, rom, rel, key, L, errors);
+				if (lk == Look::Held) return Up::Format;
+				if (lk == Look::Error) return Up::Failed;
+				if (nh.hash == L)
+				{
+					slotAgree(key, L, rel, nh.id);
+					if (!nh.current) confirm(nh);
+					say("  the server's newest is this same save: %s", rel.c_str());
+					saveConf(c);
+					return Up::Same;
+				}
+				Both b = slotConflict(rom, rel, key, L, nh, romRel, errors);
+				if (b == Both::Same) { slotAgree(key, L, rel, nh.id, nh.hash); if (!nh.current) confirm(nh); saveConf(c); return Up::Same; }
+				if (b == Both::NotTaken) return Up::Format;
+				if (b == Both::Held) { saveConf(c); return Up::Held; }
+				errors.push_back(rel + ": changed on the server meanwhile, next time");
+				return Up::Failed;
+			}
+			slotAgree(key, L, rel, (long long)j->num("id"));
+			say("  up %s", rel.c_str());
+			saveConf(c);
+			return Up::Sent;
+		}
+		bool slots(const std::map<std::string, std::string>& localAll, int& up, int& down, int& conflicts, std::vector<std::string>& errors, std::string& note)
+		{
+			// the server ROMs this card has (by name), and the slot's heads for them
+			std::vector<const RommRom*> cand;
+			std::set<std::string> seenRel;
+			for (auto& r : roms)
+			{
+				if (onCard(r).empty()) continue;
+				if (chosen && !chosen->count(r.folder + "/" + r.fsName)) continue;
+				std::string rel = canonicalSaveRel(r.folder, r.stem, r.fsName);
+				if (rel.empty() || !seenRel.insert(rel).second) continue;
+				cand.push_back(&r);
+			}
+			std::vector<long long> ids;
+			for (auto* r : cand) ids.push_back(r->id);
+			std::map<long long, Head> heads;
+			std::string err;
+			if (!listHeads(ids, heads, err)) { errors.push_back(err); return false; }
+			if (c.stateVersion < 2 && !dryRun) c.stateVersion = 2;
+			int n = 0, total = (int)cand.size();
+			for (auto* rp : cand)
+			{
+				const RommRom& rom = *rp;
+				std::string rel = canonicalSaveRel(rom.folder, rom.stem, rom.fsName), p = ROOT + "/" + rel, romRel = onCard(rom);
+				std::string key = std::to_string(rom.id) + "/" + saveSlot;
+				n++;
+				status("running " + std::to_string(n) + " " + std::to_string(total) + " Saves|" + baseOf(rel));
+				auto hi = heads.find(rom.id);
+				Head* h = hi == heads.end() ? nullptr : &hi->second;
+				std::string bytes = exists(p) ? readFile(p) : "";
+				bool here = exists(p) && localAll.count(rel) > 0;
+				if (!here) bytes.clear();
+				std::string L = here ? hashStr(bytes, "md5") : "";
+				bool real = here && !L.empty() && !blankSave(bytes, saveFolder(rel));
+				auto si = c.slots.find(key);
+				std::string A = si != c.slots.end() && si->second.rel == rel ? si->second.md5 : "";
+				bool lost = real && !A.empty() && si->second.lost;
+				if (lost) A.clear();
+				Look lk = h ? slotLook(*h, rom, rel, key, L, errors) : Look::Ok;
+				if (lk == Look::Held) continue;
+				if (lk == Look::Error) continue;
+				std::string S = h ? h->hash : "";
+				// (the head as the card took it in its own form, a .dsv as its raw save: the agreed version still)
+				std::string W = si != c.slots.end() && si->second.rel == rel && !lost ? si->second.wire : "";
+				bool viaWire = !W.empty() && S == W;
+				if (viaWire) S = A;
+				if (real && L == S)
+				{
+					// agreed; its head marked seen when this device hadn't
+					if (!lost) c.held.erase(key);
+					slotAgree(key, L, rel, h->id, viaWire ? W : "");
+					if (!h->current && !dryRun) confirm(*h);
+					continue;
+				}
+				if (!real && !A.empty())
+				{
+					// (the emulator's data cleared, or blank: never refilled by itself)
+					std::string why = here ? "blank here since the last sync" : "missing here since the last sync";
+					if (si != c.slots.end()) si->second.lost = true;
+					if (h) slotHold(rel, key, L, *h, why, romRel);
+					else c.held[key] = { rel, why, L, "", "", "", "", 0, romRel };
+					say("  %s, left as it is: %s", why.c_str(), rel.c_str());
+					continue;
+				}
+				if (!real) { if (h && slotDownload(rom, rel, key, L, *h, romRel, errors)) { down++; c.conflicts.erase(key); } continue; }
+				if (L == A && !h) continue;	// (gone from the server, deleted there: not sent back until it changes here)
+				if (!A.empty() && L == A && h) { if (slotDownload(rom, rel, key, L, *h, romRel, errors)) { down++; c.conflicts.erase(key); } continue; }
+				auto sendSave = [&]()
+				{
+					Up u = slotUpload(rom, rel, key, L, h, romRel, errors);
+					if (u == Up::Sent) { up++; c.conflicts.erase(key); c.held.erase(key); }
+					else if (u == Up::Held) conflicts++;
+				};
+				if (!h || (!A.empty() && S == A)) { sendSave(); continue; }
+				// both moved, or never agreed: held, unless the server's is a fresh blank save or the same save in another form
+				Both b = slotConflict(rom, rel, key, L, *h, romRel, errors);
+				if (b == Both::Held) conflicts++;
+				else if (b == Both::Blank) { if (!h->current && !dryRun) confirm(*h); sendSave(); }
+				else if (b == Both::Same) { slotAgree(key, L, rel, h->id, h->hash); if (!h->current && !dryRun) confirm(*h); say("  the server's newest is this same save in another form: %s", rel.c_str()); }
+			}
+			if (!c.conflicts.empty() || !c.held.empty()) addNote(note, std::to_string(c.conflicts.size() + c.held.size()) + " save conflict(s) held (see " + ROOT + "/banana/romsync.json)");
+			saveConf(c);
+			return true;
+		}
+		// a save's download in the old (RomM < 5.4) way: fetched to /run, adapted, blank refused, written in place
+		bool saveDownload(const std::string& api, long long id, const std::string& name, const std::string& hash, const std::string& updated, long long size,
+			const std::string& p, const std::string& rel, const std::string& system, SaveSt& st, const std::string& dev, bool force, std::vector<std::string>& errors)
+		{
+			if (dryRun) { say("  download %s", p.c_str()); return false; }
+			if (exists(p) && !force && hashFile(p, "md5") != st.hash && !st.hash.empty()) { errors.push_back(baseOf(p) + ": changed while syncing, next time"); return false; }
+			std::string want = hash.empty() ? serverHash(api, Head{ id, size, 0, name, "", updated, "", false }) : hash;
+			if (want.empty()) { errors.push_back(baseOf(p) + ": the server gives no checksum for it, not taken"); return false; }
+			std::string dl = RUN + "/sync-dl." + std::to_string(getpid()), err, got;
+			std::string url = c.server + api + "/" + std::to_string(id) + "/content" + (dev.empty() ? "" : "?" + dev);
+			if (!fetchTo(url, auth(), dl, -1, "md5", want, err, &got)) { unlink(dl.c_str()); errors.push_back(baseOf(p) + ": " + err); return false; }
+			bool ok;
+			std::string data = readFile(dl, &ok);
+			unlink(dl.c_str());
+			if (!ok) { errors.push_back(baseOf(p) + ": can't read the download"); return false; }
+			long long max = maxSave(system);
+			if (max >= 0 && (long long)data.size() > max) { say("  not taken, larger than any save of its system: %s", rel.c_str()); return false; }
+			if (blankSave(data, saveFolder(rel))) { say("  blank on the server, not taken: %s", baseOf(p).c_str()); return false; }
+			std::string local = exists(p) ? readFile(p) : "";
+			bool sized = !local.empty() && !blankSave(local, saveFolder(rel));
+			std::string why = adaptIn(system, data, sized ? &local : nullptr);
+			if (!why.empty()) { say("  not taken, %s: %s", why.c_str(), rel.c_str()); return false; }
+			std::string md5 = hashStr(data, "md5");
+			if (!writeAtomic(p, data)) { errors.push_back(baseOf(p) + ": can't write the save"); return false; }
+			st = { (double)id, md5, updated };
+			say("  down %s", p.c_str());
+			saveConf(c);
+			return true;
 		}
 		bool sync(const std::string& kind, const std::map<std::string, std::string>& localAll, std::map<std::string, SaveSt>& state,
 			int& up, int& down, int& conflicts, std::vector<std::string>& errors)
 		{
-			std::string api = kind == "save" ? "/api/saves" : "/api/states", field = kind == "save" ? "saveFile" : "stateFile";
+			bool forSaves = kind == "save";
+			std::string api = forSaves ? "/api/saves" : "/api/states", field = forSaves ? "saveFile" : "stateFile";
 			std::string dev = c.device.empty() ? "" : "device_id=" + urlEsc(c.device);
 			// the server's, per platform
-			struct Srv { long long id, rom; std::string name, hash, updated; };
+			struct Srv { long long id, rom, size; std::string name, hash, updated, folder; };
 			std::map<std::string, Srv> srv;	// card path -> the server's newest save of that name for that ROM
 			std::map<long long, RommRom> romById;
 			for (auto& r : roms) romById[r.id] = r;
 			for (auto& pf : platforms)
 			{
-				Resp r = call("GET", api + "?platform_id=" + std::to_string(pf.first) + (kind == "save" && !dev.empty() ? "&" + dev : ""));
+				Resp r = call("GET", api + "?platform_id=" + std::to_string(pf.first) + (forSaves && !dev.empty() ? "&" + dev : ""));
 				if (r.code != 200) { errors.push_back(kind + "s: " + r.error()); return false; }
 				JPtr j = r.json();
 				if (!j || !j->isArr()) continue;
@@ -1188,37 +1743,67 @@ namespace
 					if (!s->str("slot").empty()) continue;	// (another client's versioned slots: left to it)
 					std::string name = s->str("file_name");
 					if (!safeRel(name) || name.find('/') != std::string::npos || stemOf(name) != ri->second.stem) continue;
-					std::string top = kind == "save" ? "saves/" : "states/";
-					std::string rel = ri->second.folder == "nds" ? top + "nds/" + name : top + name;
-					Srv v{ (long long)s->num("id"), ri->second.id, name, lower(s->str("content_hash")), s->str("updated_at") };
+					std::string rel;
+					if (forSaves)
+					{
+						rel = canonicalSaveRel(ri->second.folder, ri->second.stem, name);
+						if (rel.empty()) continue;
+						// (a server file of another form than the card's save: not taken by the old one-row sync)
+						if (extOf(name) != extOf(rel)) continue;
+						if (!wireOk(ri->second.folder, name, extOf(rel))) continue;
+					}
+					else rel = ri->second.folder == "nds" ? "states/nds/" + name : "states/" + name;
+					long long sz = s->get("file_size_bytes") ? (long long)s->num("file_size_bytes") : -1;
+					long long max = forSaves ? maxSave(ri->second.folder) : -1;
+					if (max >= 0 && sz > max) continue;
+					Srv v{ (long long)s->num("id"), ri->second.id, sz, name, lower(s->str("content_hash")), s->str("updated_at"), ri->second.folder };
 					auto e = srv.find(rel);
 					if (e == srv.end() || e->second.updated < v.updated) srv[rel] = v;
 				}
 			}
 			std::set<std::string> paths;
-			for (auto& kv : localAll) if (kv.second == kind && kv.first.compare(0, kind == "save" ? 6 : 7, kind == "save" ? "saves/" : "states/") == 0) paths.insert(kv.first);
+			for (auto& kv : localAll) if (kv.second == kind && kv.first.compare(0, forSaves ? 6 : 7, forSaves ? "saves/" : "states/") == 0) paths.insert(kv.first);
 			for (auto& kv : srv) paths.insert(kv.first);
 			for (auto& kv : state) paths.insert(kv.first);
 			int n = 0, total = (int)paths.size();
 			for (auto& rel : paths)
 			{
 				n++;
-				status("running " + std::to_string(n) + " " + std::to_string(total) + (kind == "save" ? " Saves|" : " States|") + baseOf(rel));
+				status("running " + std::to_string(n) + " " + std::to_string(total) + (forSaves ? " Saves|" : " States|") + baseOf(rel));
 				std::string p = ROOT + "/" + rel;
 				bool here = localAll.count(rel) > 0;
 				auto si = srv.find(rel);
 				auto st = state.find(rel);
+				std::string sys = forSaves ? (si != srv.end() && !si->second.folder.empty() ? si->second.folder : saveSystemOfRel(rel)) : "";
 				if (!here)
 				{
 					if (st != state.end()) { state.erase(st); continue; }	// deleted here: forgotten (the server keeps its copy)
 					if (si == srv.end()) continue;
 					if (exists(p)) continue;	// (a file the rules leave out)
 					SaveSt ns;
-					if (download(api, si->second, p, ns, dev, false, errors)) { state[rel] = ns; down++; }
+					bool got = forSaves ? saveDownload(api, si->second.id, si->second.name, si->second.hash, si->second.updated, si->second.size, p, rel, sys, ns, dev, false, errors)
+						: download(api, si->second, p, ns, dev, false, errors);
+					if (got) { state[rel] = ns; down++; }
 					continue;
 				}
-				std::string md5 = hashFile(p, "md5");
+				std::string bytes = readFile(p);
+				std::string md5 = hashStr(bytes, "md5");
+				if (here && (md5.empty() || !exists(p))) md5 = hashFile(p, "md5");
 				if (md5.empty()) continue;
+				if (forSaves && blankSave(bytes, saveFolder(rel)))
+				{
+					// (a fresh core's blank save counts as no save: never sent. A save agreed before that is gone/blank
+					// here is left as it is, not refilled by itself; a blank opening one is replaced by the server's)
+					if (st != state.end() && st->second.hash != md5)
+					{
+						say("  blank here since the last sync, left as it is: %s", rel.c_str());
+						continue;
+					}
+					if (si == srv.end() || si->second.hash == md5) continue;
+					SaveSt ns; ns.hash = md5;
+					if (saveDownload(api, si->second.id, si->second.name, si->second.hash, si->second.updated, si->second.size, p, rel, sys, ns, dev, true, errors)) { state[rel] = ns; down++; }
+					continue;
+				}
 				RommRom rom;
 				if (si == srv.end())
 				{
@@ -1229,7 +1814,8 @@ namespace
 						if (st->second.hash == md5) continue;
 					}
 					if (!matchRom(rel, rom)) continue;	// (no ROM of this name on the server)
-					if (upload(api, field, rom.id, p, rel, md5, state, dev, false, errors)) up++;
+					std::string rsys = forSaves ? (rom.folder.empty() ? sys : rom.folder) : "";
+					if (upload(api, field, rom.id, p, rel, md5, state, dev, false, errors, rsys)) up++;
 					continue;
 				}
 				const Srv& s = si->second;
@@ -1242,8 +1828,22 @@ namespace
 					continue;
 				}
 				if (!localChanged && !serverChanged) continue;
-				if (localChanged && !serverChanged) { if (upload(api, field, s.rom, p, rel, md5, state, dev, false, errors)) up++; continue; }
-				if (!localChanged && serverChanged) { SaveSt ns = st->second; if (download(api, s, p, ns, dev, false, errors)) { state[rel] = ns; down++; } continue; }
+				if (localChanged && !serverChanged)
+				{
+					if (forSaves)
+					{
+						if (upload(api, field, s.rom, p, rel, md5, state, dev, false, errors, sys)) up++;
+					}
+					else if (upload(api, field, s.rom, p, rel, md5, state, dev, false, errors)) up++;
+					continue;
+				}
+				if (!localChanged && serverChanged)
+				{
+					SaveSt ns = st->second;
+					bool got = forSaves ? saveDownload(api, s.id, s.name, s.hash, s.updated, s.size, p, rel, sys, ns, dev, false, errors) : download(api, s, p, ns, dev, false, errors);
+					if (got) { state[rel] = ns; down++; }
+					continue;
+				}
 				// both changed (or a card that never synced holding another version): the newer wins, the other kept
 				conflicts++;
 				if (dryRun) { say("  conflict %s", rel.c_str()); continue; }
@@ -1255,14 +1855,15 @@ namespace
 					// the card's is newer: the server's kept here beside it, then the card's uploaded over it
 					std::string keep = p + ".server-" + stamp + ".bak", e2;
 					if (!fetchTo(c.server + api + "/" + std::to_string(s.id) + "/content", auth(), keep, -1, "", "", e2)) { errors.push_back(rel + ": " + e2); continue; }
-					if (upload(api, field, s.rom, p, rel, md5, state, dev, true, errors)) { up++; say("  conflict: the card's (newer) kept, the server's saved as %s", baseOf(keep).c_str()); }
+					if (upload(api, field, s.rom, p, rel, md5, state, dev, true, errors, sys)) { up++; say("  conflict: the card's (newer) kept, the server's saved as %s", baseOf(keep).c_str()); }
 				}
 				else
 				{
 					std::string keep = p + ".card-" + stamp + ".bak";
 					if (link(p.c_str(), keep.c_str()) != 0) { std::string d = readFile(p); if (!writeAtomic(keep, d)) { errors.push_back(rel + ": can't keep the card's copy"); continue; } }
 					SaveSt ns;
-					if (download(api, s, p, ns, dev, true, errors)) { state[rel] = ns; down++; say("  conflict: the server's (newer) taken, the card's kept as %s", baseOf(keep).c_str()); }
+					bool got = forSaves ? saveDownload(api, s.id, s.name, s.hash, s.updated, s.size, p, rel, sys, ns, dev, true, errors) : download(api, s, p, ns, dev, true, errors);
+					if (got) { state[rel] = ns; down++; say("  conflict: the server's (newer) taken, the card's kept as %s", baseOf(keep).c_str()); }
 				}
 				saveConf(c);
 			}
@@ -1270,15 +1871,22 @@ namespace
 			return true;
 		}
 		bool upload(const std::string& api, const std::string& field, long long romId, const std::string& p, const std::string& rel,
-			const std::string& md5, std::map<std::string, SaveSt>& state, const std::string& dev, bool overwrite, std::vector<std::string>& errors)
+			const std::string& md5, std::map<std::string, SaveSt>& state, const std::string& dev, bool overwrite, std::vector<std::string>& errors, const std::string& system = "")
 		{
 			if (dryRun) { say("  upload %s", rel.c_str()); return true; }
 			// a copy of the file as it is now: the emulator can't change what is sent halfway
 			std::string snap = RUN + "/sync-upload." + std::to_string(getpid());
 			std::string body = readFile(p);
+			if (api == "/api/saves" && blankSave(body, saveFolder(rel))) { say("  blank, not sent: %s", rel.c_str()); return false; }
+			if (api == "/api/saves" && !system.empty())
+			{
+				// (a file of a size its system's saves don't come in, as one cut short by a power cut: not sent)
+				std::string whole = body, why = adaptIn(system, whole, nullptr);
+				if (!why.empty()) { errors.push_back(rel + ": " + why + ", not sent"); return false; }
+			}
 			if (hashStr(body, "md5") != md5 || !writeAtomic(snap, body)) { errors.push_back(rel + ": changed while syncing, next time"); unlink(snap.c_str()); return false; }
 			Req q; q.method = "POST"; q.headers = auth(); q.timeout = 0;
-			q.url = c.server + api + "?rom_id=" + std::to_string(romId) + (api == "/api/saves" && !dev.empty() ? "&" + dev : "") + (overwrite ? "&overwrite=true" : "") + "&emulator=" + urlEsc(baseOf(dirOf(rel)) == "nds" ? "bananaos-nds" : "retroarch");
+			q.url = c.server + api + "?rom_id=" + std::to_string(romId) + (api == "/api/saves" && !dev.empty() ? "&" + dev : "") + (overwrite ? "&overwrite=true" : "") + "&emulator=" + urlEsc(api == "/api/saves" ? emulatorLabel(system) : "retroarch");
 			q.fileParts.push_back({ field, snap });
 			q.partName = baseOf(rel);
 			Resp r = http(q);
@@ -1294,7 +1902,7 @@ namespace
 		template <class S> bool download(const std::string& api, const S& s, const std::string& p, SaveSt& st, const std::string& dev, bool force, std::vector<std::string>& errors)
 		{
 			if (dryRun) { say("  download %s", p.c_str()); return false; }
-			if (!force && exists(p) && hashFile(p, "md5") != st.hash) { errors.push_back(baseOf(p) + ": changed while syncing, next time"); return false; }
+			if (!force && exists(p) && !st.hash.empty() && hashFile(p, "md5") != st.hash) { errors.push_back(baseOf(p) + ": changed while syncing, next time"); return false; }
 			std::string err, got;
 			std::string url = c.server + api + "/" + std::to_string(s.id) + "/content" + (api == "/api/saves" && !dev.empty() ? "?" + dev : "");
 			if (!fetchTo(url, auth(), p, -1, "md5", "", err, &got)) { errors.push_back(baseOf(p) + ": " + err); return false; }
@@ -1907,6 +2515,8 @@ int main(int argc, char** argv)
 		auto set = readConf(SETTINGS);
 		auto t = set.find("homesync_tls");
 		tlsVerify = t == set.end() || t->second != "off";
+		auto sl = set.find("homesync_slot"), sn = set.find("homesync_slot_name");
+		saveSlot = slotOf(sl == set.end() ? "autosave" : sl->second, sn == set.end() ? "" : sn->second);
 	}
 	if (args.empty()) { fprintf(stderr, "usage: banana-sync discover | probe <address> | pair <address> [code] | forget | sync [--saves-only] [--auto quit|wifi] [--dry-run] | status | games\n"); return 2; }
 	std::string cmd = args[0];

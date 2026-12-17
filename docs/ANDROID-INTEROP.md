@@ -13,6 +13,8 @@
 
 ## 结论摘要
 
+**2026-12-17 晚更新**：下面 4 个 P0 阻断项已在本仓库修复并完成模拟服务器真机验证（见 §8）。只读对比原文保留如下。
+
 **已经互通（核对一致）**：卡片相对路径（`saves/`、`states/`、`saves/nds`、`saves/psp`、`PSP/SAVEDATA`）、
 NDS 规范存档（raw `.sav`）与 DeSmuME footer 规则（122 / 40 字节，同一算法）、RetroArch 非 GBA 平铺存档与
 平铺状态、Romhost 协议、RomM 低于 5.4 的旧接口、LinkSave profile 与云端目录、`settings.conf` 共享键名。
@@ -168,3 +170,35 @@ RomM 的 states 两侧都走旧接口 `/api/states`（原版在 `slots()` 之外
 | P0-1 | 移植 RomM 5.4+ slot 同步（`slots`/`Head`/`confirm`/`downloaded`/`agree`/hold/queue）、`stateVersion 2` 状态字段、`homesync_slot`/`homesync_slot_name` 设置与设置行、`emulator` 标签规则；保留 legacy 分支 | `ui/src/sync.cpp`、`ui/src/sync_core.*`（拆分自 sync.cpp 或内陪）、`ui/src/settings*`、`ui/assets/lang/zh-cn.tsv` |
 | P1 | NDS 双模拟器一致性记录（读写 `banana/nds-saves/<game>.md5`、两边都变时保守）；DraStic 路径大小写兼容 | `ui/src/save_norm.cpp` |
 | P2 | save-vault/journal/`resolve`/`restore` 页面（数据安全，不阻断互通）；`homesync_launch` 启动前同步 | `ui/src/sync.cpp`、`ui/src/settings*` |
+
+## 8. 修复记录（2026-12-17，安卓侧）
+
+已在本仓库实现，并用本机模拟 RomM（5.4.1 与 5.3.0）在 RG DS 真机上以 `run-as` 直接运行
+`lib/arm64/libbanana_sync.so`（`adb reverse` 到本机）验证：
+
+- **P0-2 GBA 目录**：`ui/src/save_norm.cpp` 把 GBA 存档（`systemOfGame()==gba`、`mGBA`/`gpSP`/`VBA*` 核心目录、
+  `RetroArch/saves/gba/`）归一到 `saves/gba/<g>.srm`；旧平铺 `saves/<g>.srm` 迁入 `saves/gba/`（新者胜，旧文件
+  备份进 `banana/save-backup` 后删除平铺副本）；回写仍覆盖 RA 核心目录（`mGBA`/`gpSP`/`gba`）与平铺位置。
+- **P0-3/4 空存档与格式校验**：新增 `ui/src/save_adapt.h/.cpp`（移植 0.8 的 `blankSave`、`pcsxBlankCard`、
+  `cutFooter`、`wireOk`、`maxSave`、`adaptIn`：DS footer 剪切、GBA 16 字节时钟剥离/128KiB 填充规则等）。
+  `ui/src/sync.cpp` 的 RomM 旧接口与 slot 路径均在上传前拒绝空存档与尺寸不合法的文件；下载先落到
+  `run/sync-dl.*` 校验服务器 MD5，再 `adaptIn`、拒空白、限尺寸（`maxSave`/`wireOk`），最后原子写入 `saves/`。
+- **P0-1 RomM 5.4+ slot**：`ui/src/sync.cpp` 的 Romm 后端同步前查 `/api/heartbeat` 版本（写入 `serverVersion`），
+  ≥5.4 且卡片有 `device_id` 时走 slot 同步：`GET /api/saves?slot=<slot>&device_id=…&rom_ids=…` 列头，按内容
+  MD5 三值（L 卡片 / S 槽头 / A 上次一致）决策；上传带 `slot`/`device_id`/`emulator`/`content_hash`，上传前对
+  本设备未见的头调用 `/api/saves/<id>/downloaded` 确认，409 时重列并确认同一版本或判冲突；下载完成后标记已见；
+  `wire` 记录服务器格式 MD5（`.dsv` footer 与 raw 的关系）。`romsync.json` 读写 `stateVersion: 2` 与
+  `slots`/`conflicts`/`held`/`queue`（保留 0.8 写入的字段）；设置新增 `homesync_slot`（autosave/custom）与
+  `homesync_slot_name`（Settings > Network > Home server > Save slot，中文翻译已补）。
+- **冲突处理**：两边都变或从未一致且字节不同 → 记入 `conflicts`，两边都不动（不上传、不覆盖服务器版本），
+  同步日志与状态注明冲突数。尚未移植：vault（把服务器版本另存到 `banana/save-vault`）、Saves 页 `resolve`/`restore`。
+- **未移植的 0.8 特性**：`negotiate` 会话（直接按 `rom_ids` 列头）、旧无 slot 行一次性迁移（`listUnslotted`）、
+  queue 离线待传、`homesync_launch` 启动前同步、单游戏 `--rom`。
+- **真机模拟验证（RG DS）**：
+  - 5.4.1：空槽上传（`game1` → 201）；空白本地存档不上传（`game2`）；服务器槽头带 122 字节 DeSmuME footer 的
+    `game3.sav` 下载落盘 4096 字节 raw 且 `server_md5` 记入 `slots`；`RetroArch/saves/mGBA/poke.srm` 归一为
+    `saves/gba/poke.srm` 并上传、旧平铺副本删除；服务器槽下载到 `saves/gba/legacy.srm`；本地与服务器字节不同
+    且未一致的 `mario.srm` 判冲突保留两边；第二次同步幂等（0 上/0 下）；本地改动上传与服务器新版本下载均成功。
+  - 5.3.0：旧接口下载 `game4.sav`（带 footer）得到 raw 4096 字节并写 `saves` 状态；空白 `game5.sav` 未上传。
+- **仍待**：双机实测（需第二台 BananaOS 机或已配对服务器）、P1 项（NDS 双模拟器一致性、`DraStic`/`drastic`
+  大小写、`romsync.json` 同卡交替的 vault/queue 语义）、冲突 `resolve` UI（P2）。
