@@ -23,6 +23,9 @@
 // downloads go to <file>.part, are checked, then renamed; gamelist.xml is merged; saves never sync while a game runs.
 #include "json.h"
 #include "sync_util.h"
+#ifdef __ANDROID__
+#include "save_norm.h"
+#endif
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstdarg>
@@ -50,7 +53,7 @@ using banana::JPtr;
 namespace
 {
 	const char* VERSION = "banana-sync 1.0";
-	std::string ROOT = "/data", ROMS, CONF, SETTINGS, SYSTEMS, STATUS = "/run/banana/sync.status", RUN = "/run/banana";
+	std::string ROOT = "/data", ROMS, CONF, SETTINGS, SYSTEMS, RUN, STATUS;
 	bool dryRun = false, verbose = false;
 	bool tlsVerify = true;	// homesync_tls = off: a Home server's certificate taken unchecked (a name on the LAN, no CA for it)
 
@@ -303,7 +306,12 @@ namespace
 		void (*mimeFree)(void*) = nullptr;
 		bool load()
 		{
-			void* l = dlopen("libcurl.so.4", RTLD_NOW | RTLD_LOCAL);
+			// (the image's libcurl.so.4; an Android build has it in the system's lib64 as libcurl.so, or beside this
+			// program when one is packaged with it)
+			const char* e = getenv("BANANA_CURL");
+			void* l = nullptr;
+			for (const char* name : { e && *e ? e : "", "libcurl.so.4", "/system/lib64/libcurl.so", "libcurl.so" })
+				if (*name && (l = dlopen(name, RTLD_NOW | RTLD_LOCAL))) break;
 			if (!l) return false;
 			init = (void* (*)(void))dlsym(l, "curl_easy_init");
 			reset = (void (*)(void*))dlsym(l, "curl_easy_reset");
@@ -1824,7 +1832,25 @@ namespace
 			}
 		}
 		if (gameRunning()) errors.push_back("saves: a game is running, next time");
-		else b->saves(states, up, down, sconf, errors, note);
+		else
+		{
+#ifdef __ANDROID__
+			// the emulators keep their saves in their own folders (RetroArch, DraStic, melonDS, PPSSPP): bring
+			// them into saves/ states/ before deciding anything, and put the synced ones back after
+			banana::savenorm::Stats ns;
+			if (!dryRun) ns = banana::savenorm::normalize(ROOT, states);
+#endif
+			b->saves(states, up, down, sconf, errors, note);
+#ifdef __ANDROID__
+			if (!dryRun)
+			{
+				const banana::savenorm::Stats a = banana::savenorm::normalize(ROOT, states);
+				ns.ingested += a.ingested;
+				ns.distributed += a.distributed;
+			}
+			if (ns.ingested || ns.distributed) say("saves: %d taken from the emulators, %d put back", ns.ingested, ns.distributed);
+#endif
+		}
 		for (auto& e : errors) say("  error: %s", e.c_str());
 		if (!note.empty()) say("%s", note.c_str());
 		char sum[256];
@@ -1860,6 +1886,13 @@ int main(int argc, char** argv)
 		else if (a == "-v") verbose = true;
 		else args.push_back(a);
 	}
+	// (the menu's run folder: /run/banana on the image, BANANA_RUN under it on Android, where /run isn't writable)
+	if (RUN.empty())
+	{
+		const char* e = getenv("BANANA_RUN");
+		RUN = e && *e ? e : "/run/banana";
+	}
+	if (STATUS.empty()) STATUS = RUN + "/sync.status";
 	if (ROMS.empty()) ROMS = ROOT + "/roms";
 	if (CONF.empty()) CONF = ROOT + "/banana/romsync.json";
 	if (SETTINGS.empty()) SETTINGS = ROOT + "/banana/settings.conf";

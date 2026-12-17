@@ -1,0 +1,21 @@
+{
+  "schema": "linksave/profile/1",
+  "id": "bananaos-nds",
+  "platforms": [
+    {"dir": "nds", "rom_ext": ["nds", "zip", "7z"]}
+  ],
+  "roots": {"games": "roms", "states": "states", "saves": "saves"},
+  "units": {
+    "state": {
+      "scope": "none",
+      "local": "{states}/nds/{game}.mst",
+      "cloud": "{platform}/{sha}/state",
+      "layout": "plain"
+    },
+    "sav": {
+      "scope": "none",
+      "local": "{saves}/nds/{game}.sav",
+      "cloud": "{platform}/{sha}/sav"
+    }
+  }
+}

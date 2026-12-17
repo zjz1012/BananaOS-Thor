@@ -1,0 +1,31 @@
+{
+  "schema": "linksave/profile/1",
+  "id": "bananaos-flat",
+  "platforms": [
+    {"dir": "gb", "rom_ext": ["gb", "gbc", "zip", "7z"]},
+    {"dir": "gbc", "rom_ext": ["gbc", "gb", "zip", "7z"]},
+    {"dir": "nes", "rom_ext": ["nes", "zip", "7z"]},
+    {"dir": "snes", "rom_ext": ["sfc", "smc", "zip", "7z"]},
+    {"dir": "megadrive", "rom_ext": ["md", "gen", "zip", "7z"]},
+    {"dir": "c64", "rom_ext": ["d64", "t64", "prg", "zip", "7z"]},
+    {"dir": "zxspectrum", "rom_ext": ["tap", "tzx", "z80", "zip", "7z"]},
+    {"dir": "psx", "rom_ext": ["chd", "pbp", "cue", "zip", "7z"]},
+    {"dir": "n64", "rom_ext": ["z64", "n64", "v64", "zip", "7z"]},
+    {"dir": "gameandwatch", "rom_ext": ["mgw", "zip", "7z"]},
+    {"dir": "pico-8", "rom_ext": ["p8", "png", "zip"]}
+  ],
+  "roots": {"games": "roms", "states": "states", "saves": "saves"},
+  "units": {
+    "state": {
+      "scope": "none",
+      "local": "{states}/{platform}/{game}.state",
+      "cloud": "{platform}/{sha}/state",
+      "layout": "plain"
+    },
+    "sav": {
+      "scope": "none",
+      "local": "{saves}/{game}.srm",
+      "cloud": "{platform}/{sha}/sav"
+    }
+  }
+}

@@ -87,6 +87,13 @@ namespace banana
 		{
 			const std::string& r = android::root();
 			if (!p || p[0] != '/' || r.empty()) return p;
+			// the image's data partition: /data/banana is the card's banana/ folder here (BANANA_DATA), where the user's
+			// themes, settings and the rest live beside roms/ as on BananaOS
+			if (const char* d = getenv("BANANA_DATA"); d && *d && strncmp(p, "/data/banana", 12) == 0 && (p[12] == 0 || p[12] == '/'))
+			{
+				snprintf(buf, PATH_MAX, "%s%s", d, p + 12);
+				return buf;
+			}
 			for (const Map& m : MAPS)
 			{
 				size_t n = strlen(m.from);
