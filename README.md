@@ -1,3 +1,6 @@
+> **安卓启动器分支（Android launcher fork）**
+> 本仓库是 [Bananalinux/BananaOS-Thor](https://github.com/Bananalinux/BananaOS-Thor) 的安卓分支：在 RG DS（Anbernic 的 Android 16）上把 BananaOS 的双屏前端作为 Android HOME 启动器运行，并逐步实现插件化、主题互通与存档/同步互通。构建与实现细节见 [android/launcher/README.md](android/launcher/README.md)，开发记录与路线图见 [docs/ANDROID-CHANGELOG.md](docs/ANDROID-CHANGELOG.md)。
+
 <p align="center">
   <img src="docs/img/readme/banner.png" width="100%" alt="BananaOS on an RG DS Plus, showing play statistics above the system library">
 </p>

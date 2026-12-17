@@ -1,0 +1,107 @@
+# BananaLauncher（BananaOS 安卓启动器）开发记录
+
+把 **BananaOS 的双屏前端（`ui/`，C++ 核心）** 直接编译成 Android 应用，作为掌机的 HOME 启动器：同一套界面、
+同一份 `banana/settings.conf`、同一套主题与存档/同步生态。目标是在 **Anbernic RG DS（Android 16）** 与运行
+**BananaOS 原版**（Buildroot）的掌机之间自由切换，游戏与设置互通。
+
+- 上游：`Bananalinux/BananaOS-Thor`（0.5.3.4 基线，MIT）
+- 实现与构建细节：[`android/launcher/README.md`](../android/launcher/README.md)
+- 目标设备：RG DS / RG DS Plus（Android 16，`board = dds`，无 root，`adb` 调试）
+
+## 当前状态（2026-12-17）
+
+APK 可在真机 RG DDS 上作为 HOME 启动器运行，中文界面，双屏（上屏 `HomeActivity` + 下屏 `BottomActivity`）
+渲染与输入正常，游戏通过 intent 交给 Android 模拟器。
+
+### 已完成
+
+1. **基础移植**
+   - `libbanana.so` 一套核心驱动两块屏（`android_display.cpp` / `android_input.cpp` / `android_tools.cpp` /
+     `android_platform.cpp` / `android_launch.cpp`）；资源从 APK assets 解包到应用私有目录。
+   - 平台路径映射：`/data/banana` → 卡上 `banana/`（`BANANA_DATA`），主题、设置、存档与 BananaOS 原版同构。
+   - Home 键、QuickSheet、省电/亮度/音量等已有模块。
+
+2. **P0：存档与中文刮削**
+   - 存档归一：`save_norm.cpp`（PPSSPP / melonDS 等旧存档目录归并）。
+   - 中文刮削：`boxart-zh.tsv`、`boxart_zh.h`、`scrape.cpp` 适配盒图来源。
+
+3. **P1：同步与文件服务**
+   - `FileServer.java`：内嵌 HTTP 文件服务器（浏览/下载/上传，设置里的 File sharing 页）。
+   - **LinkSave**：`linksave.cpp` + `prebuilt/linksave`（arm64 CLI，`prebuilt/build-linksave.sh` 重建）。
+   - **Syncthing**：`syncthing.cpp` + `prebuilt/syncthing`（v2.1.7 arm64，`prebuilt/build-syncthing.sh` 重建），
+     守护进程随应用启动/停止，设置页可改配置。
+   - **全部模拟器接入**：`android/system/launch.conf` 列出 DDS 上可通过 intent 启动的模拟器（RetroArch、Dolphin、
+     melonDS、DraStic、Azahar、AzaharPlus、Citra MMJ、MAME4droid、AetherSX2、ARMSX3、PPSSPP、Vita3K、Flycast、
+     redream、Yaba Sanshiro 2 Pro、ScummVM、DuckStation、Dolphin MMJR2、M64Plus FZ Pro、Cemu、Eden Duo、.emu 系列），
+     新增 `wiiu` / `switch` / `ps3` 系统；**设置 > 其他系统 > 模拟器** 可按系统切换默认模拟器
+     （`launch.<id> = <variant>`）。
+
+4. **插件框架（Settings > System > Plugins）**
+   - `ui/src/plugins.h/.cpp` 注册 5 个已有功能为可开关插件：`homesync`（家庭服务器同步）、`scrape`（封面刮削）、
+     `linksave`、`syncthing`、`fileserver`（文件共享）；配置键 `plugin.<id> = on | off`（缺省 on，五键已进
+     `settings_defaults.cpp` schema）。
+   - 关闭插件后：设置里的入口行/子页隐藏（重建列表），自动同步跳过，`scrape` 的启动入口/游戏页行/首启幻灯片隐藏；
+     `syncthing` 关闭时写入 `syncthing = off` 并停守护进程，重启由 `Core.syncthingResume()` 门控；`fileserver`
+     关闭时写入 `share = off`、停止 HTTP 服务，`FileServer.start()` 拒绝启动。
+   - 中文翻译已补入 `ui/assets/lang/zh-cn.tsv`。
+
+5. **主题互通 Phase 1：Glass（BananaLinux 0.7/0.8 → 安卓）**
+   - 移植 `ui/src/glass.h/.cpp`（盒式模糊、`glassBackdrop`/`glassPiece`/`softShadow`）。
+   - `theme.h/.cpp`：`GlassLook`（`settings.glass/pane/edge/frost/round/shadow/pills`）、`switches`、扁平
+     `accents` 颜色与橙色强调色；`RndsUI` 增加对应支持。
+   - `settings.cpp`：玻璃面板（`glassBox` + 预模糊 `glassPrewarm`）、Inter 字体、iOS 开关/滑块、主题自带
+     `level-*` 音量亮度图标、`pictureIcon` 主题图标。
+   - `/data/banana` 路径映射修复：卡上 `banana/themes` 的同步主题现在可在「主题」里直接选。
+   - APK 内置 **Glass dark / Glass light**（`system/rootfs/usr/share/banana/themes/glass*`）。
+
+6. **主题互通 Phase 2：Plaza 与布局引擎特性**
+   - `ui/src/layout.cpp/.h` 合并 BananaLinux 布局主题特性：
+     - `behavior.zoom`（`zoom` / `zoom.steps` / `zoomed` 钩子、`zoomIn`/`zoomOut`、按视图持久化到
+       `banana/zoom.txt` 的 `Library::zoom`/`setZoom`）；
+     - 元素 `"ease": "bounce"` 与 `behavior.scrollEase: "bounce"`（`cubicBezier(0.2, 1.4, 0.32, 1)` 定时动画）；
+     - `list` 的 `"direction": "pages"` 与 `page` / `pages` 钩子（分页网格平移）；
+     - 输入动作：`gridLeft/Right/Up/Down`、`nextPage`/`prevPage`、`nextLetter`/`prevLetter`（`letter` 钩子与
+       A-Z 按钮）、`do:<action>` 点击动作；
+     - 触摸：列表拖拽（`touchMove`/`endDrag`）、下屏横向滑动切页；
+     - `pressNamed("l2"/"r2")` 与 `takeTapKey()`（`Menu` 虚函数）：`main.cpp` 先让主题处理 L2/R2，再回落 L/R；
+       下屏点击主题的 `x` / `start` / `select` 按钮会重放为主机按键（游戏页 / 设置 / 搜索）；
+     - `timeLeftAt` 读取主题的 `timeLeft`。
+   - 数据接口扩展：`rnds::GameInfo` 增加 `marquee`、`genre`、`year`、`developer`、`publisher`、`players`、
+     `esrb`、`accent`、`tool`（`genre`/`year`/`accent` 由库填充，其余待刮削数据补齐）；`rnds::SysInfo` 增加
+     `apps`。
+   - APK 内置 **Plaza dark / Plaza light**（`plaza*.json` + `plaza/`，1.5MB，来自 BananaLinux 0.8.0）。
+
+### 真机验证（RG DDS，中文界面）
+
+- 插件：5 行开关显示与中文；切换 Syncthing/文件共享的配置写入、进程/端口停止、重启门控均符合预期（测试行已清）。
+- Glass：主页/文库/设置全 Glass 化，主题 accents 可在强调色行切换（橙色写入 `accent = orange`）。
+- Plaza：主页（上屏状态栏/系统信息/继续游玩卡片，下屏 5×3 网格、缩放胶囊、页码点、START/A 胶囊）；L1/R1 与屏幕
+  按钮缩放（5×3 ↔ 3×2，写入 `zoom.txt`）；方向键/触摸选择、下屏拖动换行、L2 翻页；齿轮开设置、放大镜开搜索、
+  A-Z 跳字母、X 选项开游戏页；文库页显示封面、游玩数据、年份/类型标签与系统图标；浅色主题同样验证。测完已还原
+  `theme = dark` / `accent = yellow` 并删除 `zoom.txt`。
+
+### 构建
+
+```sh
+export JAVA_HOME="<JDK 21>"
+export ANDROID_HOME="<Android SDK>"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+gradle -p android/launcher --no-daemon -Dorg.gradle.jvmargs=-Xmx3g assembleDebug \
+  -PfreetypeDir=<freetype-2.13.3>
+adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
+```
+
+- `prebuilt/linksave`、`prebuilt/syncthing` 已随仓库提交 arm64 二进制；重建见各自 `build-*.sh`。
+- 键盘/手柄映射：`KEYCODE_BUTTON_B` 确认、`KEYCODE_BUTTON_A` 返回、`KEYCODE_BUTTON_START` 设置、`L1`/`R1`
+  对应 L/R、`L2`/`R2` 对应 L2/R2。
+
+## 路线图（未完成）
+
+- [ ] **存档/同步互通**：只读对比 `ui/src/save_norm.cpp` 与 BananaLinux 的 `save_paths.cpp` / `save_vault.cpp` /
+      `save_adapt.cpp`（目录约定、空存档模板、NDS raw `.sav` 与 footer），对齐 `settings.conf` 键名，双机实测
+      （安卓 ↔ BananaOS 原版）。
+- [ ] 上游 0.7/0.8 功能按插件回移：随机游戏、Home row 改版、新版刮削页、家长控制、按游戏配置等。
+- [ ] 持续补齐 `GameInfo` 元数据（marquee / developer / publisher / players / esrb），让 Plaza 文库页完整显示。
+- [ ] 发布：整理 release 工作流与安装包。
+- 不做：代理/镜像设置（安卓机代理不在启动器内实现，P2-1 取消）；PPSSPP 独立版、FBNeo、SFTP、商店应用等
+  Linux 专属功能。
