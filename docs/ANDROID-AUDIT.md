@@ -60,7 +60,7 @@
 | 显示与声音 | 菜单音效 | `sound.cpp` ALSA 后端 | 无声（菜单静音） |
 | 系统 / NDS 子页 | 重置系统设置 / 重置模拟器设置 / 重置按钮 / 重置 DraStic | 调 `nds-reset` / `ra-reset` 工具（127）或清 Linux 配置 | 部分可清 `settings.conf`，模拟器侧不可用；提示可能误导 |
 
-## 4. 待确认：原版功能调整方案（本轮未改任何代码）
+## 4. 原版功能调整方案与实施结果（2026-12-20 已确认并落地）
 
 | 编号 | 调整 | 推荐方案 | 备选 |
 |---|---|---|---|
@@ -76,4 +76,47 @@
 | A10 | 可选 Android 专属增强 | 首启权限引导（所有文件访问/修改系统设置/定位/附近设备）；Shizuku 可选增强（重启关机、后台读键做 QuickSheet） | — |
 
 > 注：A1–A7 是「隐藏原版 Linux 专属项」，会在 Android 上改变设置页可见内容；A8/A9 属于 Android 适配与 bug 修复；
-> A10 为新增功能。确认后我再动手。
+> A10 为新增功能。
+
+### 确认结果与实现（2026-12-20）
+
+| 编号 | 确认方案 | 实现位置 | 真机验证 |
+|---|---|---|---|
+| A1 | 隐藏 Nintendo DS 磁贴 | `ui/src/settings.cpp`（仅 Android 构建去掉该页/磁贴） | 设置首页 6 个磁贴，无 Nintendo DS |
+| A2 | 「其他系统」只保留「模拟器」行 | `ui/src/settings.cpp`（`#ifdef __ANDROID__` 只加模拟器行） | 其他系统页仅「模拟器」一行；模拟器页长标题完整显示（P1-3） |
+| A3 | 隐藏「休眠与电源」整页 | `ui/src/settings.cpp`（Android 不加入该页） | 设置首页无「休眠与电源」磁贴 |
+| A4 | 隐藏 Sleep / Restart / Shut down | `ui/src/settings.cpp`（Power 页项 `#ifndef __ANDROID__`） | 系统页 14 行无这三项 |
+| A5 | 系统「更新」改查 GitHub Release | `Platform.java` `update()`（`api.github.com/repos/zjz1012/BananaOS-Thor/releases`）；`settings.cpp` `readOnline()/renderUpdates()` 解析 `url/apk` 并在浏览器打开下载/页面；`ui/src/android_platform.cpp` 接入 `update check`；`zh-cn.tsv` 文案 | `.check` 写 `state=none/current=0.5.3.4/board=dds/...`；更新页中文提示「GitHub 上尚无发布版本」 |
+| A6 | 隐藏 屏幕色彩 / 扬声器均衡器 / 菜单音效 | `ui/src/settings.cpp`（`#ifndef __ANDROID__`） | 显示与声音页 8 项、可见 5 行中无这三项 |
+| A7 | 隐藏 QuickSheet 提示、保留现有 HOME 行为 | `ui/src/settings_gamepanel.cpp`（`Hold: quick settings` 提示仅非 Android） | 菜单底部提示不再出现 QuickSheet |
+| A8 | 新增「退出到原桌面 / 默认主屏幕」 | `Platform.java` `home(stock/role)`；`settings.cpp` 系统页三行 ACTION；`HomeActivity.startBottom()` 每次 resume 重新拉起下屏 | 退出后上屏 `com.anbernic.home/.ui.main.MainActivity`、下屏 `launcher3/.secondarydisplay.SecondaryDisplayLauncher`；返回 Banana 两屏均恢复（下屏 `BottomActivity`）；`role` 弹出系统默认主屏幕选择器（未改默认 HOME） |
+| A9 | 修复 P0-1..P0-4 与 P1 | 见下 | 已逐项验证 |
+| A10 | 首启权限引导（Shizuku 不做） | 新增 `PermissionsActivity.java` + `HomeActivity.askPermissions()`；`AndroidManifest.xml` 声明 `ACCESS_COARSE_LOCATION` | 四卡（所有文件访问/修改系统设置/定位/附近设备）可跳转授权并显示 ✓；定位权限已授但系统定位关闭时按钮变「打开定位开关」；系统页「权限引导」可再次进入 |
+
+**A9 修复要点**
+
+- **P0-1 亮度**：`Platform.brightness()` 先反射 `DisplayManager.setBrightness`（隐藏 API 被拒）→ 上屏回退
+  `Settings.System.putInt(SCREEN_BRIGHTNESS)`（需 WRITE_SETTINGS，实测 179→204 生效）；下屏 `secondary_brightness` 是厂商键，
+  AOSP `SettingsProvider` 对非系统应用直接抛 `IllegalArgumentException: You cannot keep your settings in the secure settings`
+  （非 `PUBLIC_SETTINGS` 键，WRITE_SETTINGS 也绕不过），改为给 `BottomActivity` 窗口设
+  `WindowManager.LayoutParams.screenBrightness`（AOSP `RootWindowContainer.handleNotObscuredLocked` → WMS 按 display 下发
+  `DisplayBrightnessOverrideRequest`，无需系统权限）；数值保存在 SharedPreferences `banana/bottomBrightness`，Activity
+  重建/`onResume` 时恢复。C++ 侧 `settings.cpp` 保存后调用 `platform::setBrightness`。
+- **P0-2 设备名**：`Platform.deviceName()` 读 `etc/banana/hw.conf` 的 `HW_NAME`，否则 `Build.MODEL`；关于页显示「运行于 RG DDS」。
+- **P0-3 Wi-Fi**：`wifi status` 改用 `ConnectivityManager` 活动网络判断，SSID/IP 去引号与 `<` 占位；`scan` 捕获
+  `SecurityException`。另：**Android 要求系统「位置信息」开关打开才能扫描 Wi-Fi**（否则 `WifiService: Location mode is disabled`，
+  列表为 0 个）；权限引导的定位卡在权限已授但系统定位关闭时提示「打开定位开关」。真机打开后扫描列出 6 个网络并标记已连接。
+- **P0-4 蓝牙**：`bluetooth` 各分支捕获 `SecurityException`；`devices` 读 `getBondedDevices()`；普通应用在 Android 13+
+  无法直接开关/配对/连接蓝牙，`up/down` 尝试后仍失败则打开系统蓝牙页（2 分钟节流）；`default`（pair/connect 等）打开系统蓝牙页
+  并回 `ERROR ...` 文案。设置行现在按 Android 实际无线电状态显示（`settings.cpp` 的 `load()` / `radioUpdate()` 轮询
+  `wifi status; bluetooth status`，从系统面板返回约 5 秒内自动同步；必要时用系统 Wi-Fi 面板）。
+- **P1-2 翻译**：`zh-cn.tsv` 追加约 40 条（系统页三行、更新页、Wi-Fi/蓝牙/同步帮助等）。
+- **P1-3 标题裁切**：模拟器页名字号 30→18，`Nintendo Entertainment System` 完整显示。
+- **P1-4 立即同步**：未配对时行值显示「未配对」并有对应帮助文案。
+
+**仍存在的 Android 平台限制（非缺陷，已在 UI 上按真实状态呈现）**
+
+- 普通应用无法直接开关 Wi-Fi/蓝牙：点击这两行会打开 Android 自带面板/设置页，返回后界面自动跟随系统状态。
+- Wi-Fi 扫描依赖系统定位开关（权限引导已提示）；系统定位关闭时列表显示 0 个网络。
+- `banana-hwd`/`/sys/class/backlight` 不可读：亮度走 `DisplayManager`（被拒）→ 上屏 Settings、下屏窗口属性；`F + 音量`
+  的全局调光仍由核心按 `banana/backlight` 文件驱动。

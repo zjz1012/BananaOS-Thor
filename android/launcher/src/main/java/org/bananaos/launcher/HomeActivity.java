@@ -3,11 +3,10 @@ package org.bananaos.launcher;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.hardware.display.DisplayManager;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
-import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 import android.view.KeyEvent;
@@ -27,16 +26,18 @@ public class HomeActivity extends Activity {
     static HomeActivity current;
     private boolean stopped = true;
     private boolean cameByHome;	// (the last onNewIntent was a Home press: the resume that follows is the menu coming over the game)
+    private boolean storageAtStart;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Core.start(this);
+        storageAtStart = Environment.isExternalStorageManager();	// (the card was usable at the core's start: Settings::refreshInfo)
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(new ScreenView(this, Core.SLOT_TOP, 0));
         immersive();
         startBottom();
-        askFilesAccess();
+        askPermissions();
     }
 
     private void immersive() {
@@ -48,11 +49,12 @@ public class HomeActivity extends Activity {
         }
     }
 
-    /** the bottom screen's activity on the second display, if there is one */
+    /** the bottom screen's activity on the second display, if there is one (started again on every resume: after
+     * Exit to stock desktop the bottom screen showed the stock desktop's own secondary launcher, and this puts
+     * Banana's bottom screen back in front; singleTop delivers to the running one) */
     private void startBottom() {
         Display d = Core.bottomDisplay(getSystemService(DisplayManager.class));
         if (d == null) { Log.i(Core.TAG, "one display only: the bottom screen isn't shown"); return; }
-        if (BottomActivity.current != null) return;
         try {
             ActivityOptions o = ActivityOptions.makeBasic().setLaunchDisplayId(d.getDisplayId());
             startActivity(new Intent(this, BottomActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), o.toBundle());
@@ -61,14 +63,22 @@ public class HomeActivity extends Activity {
         }
     }
 
-    /** a sideloaded APK (the ROM grants it: README.md): the system's page for all-files access, once */
-    private void askFilesAccess() {
-        if (Environment.isExternalStorageManager()) return;
-        if (getSharedPreferences("banana", MODE_PRIVATE).getBoolean("askedFiles", false)) return;
-        getSharedPreferences("banana", MODE_PRIVATE).edit().putBoolean("askedFiles", true).apply();
-        try {
-            startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
-        } catch (Exception e) { Log.w(Core.TAG, "no all-files access page", e); }
+    /** the first-start permissions guide (all files, modify system settings, location, nearby devices): once, when
+     * any of them is still missing; Settings > System > Permissions guide opens it again at any time */
+    private void askPermissions() {
+        if (PermissionsActivity.allGranted(this)) return;
+        SharedPreferences p = getSharedPreferences("banana", MODE_PRIVATE);
+        if (p.getBoolean("askedPermissions", false)) return;
+        p.edit().putBoolean("askedPermissions", true).apply();
+        try { startActivity(new Intent(this, PermissionsActivity.class)); }
+        catch (Exception e) { Log.w(Core.TAG, "permissions guide", e); }
+    }
+
+    /** all-files access granted since the core started with the app's own folder instead of the card: start again,
+     * so the core picks the card's roms/ and banana/ (Core.start runs once per process) */
+    private void restart() {
+        Log.i(Core.TAG, "all-files access granted: starting the launcher again");
+        Core.onExit(0);
     }
 
     @Override
@@ -90,6 +100,7 @@ public class HomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         stopped = false;
+        if (!storageAtStart && Environment.isExternalStorageManager()) { storageAtStart = true; restart(); return; }
         final boolean byHome = cameByHome;
         cameByHome = false;
         Log.i(Core.TAG, "HomeActivity.onResume stopped=" + stopped + " byHome=" + byHome);

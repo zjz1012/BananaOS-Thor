@@ -3478,3 +3478,48 @@ settings		Autosave	自动存档槽
 settings		Custom name	自定义名称
 settings		RomM's default slot, shared with its own page.	RomM 的默认槽，与 RomM 网页端共用。
 settings		A slot named in settings.conf (homesync_slot_name).	在 settings.conf（homesync_slot_name）中命名的槽。
+settings		Display & sound	显示与声音
+settings		Play time	游玩时间
+settings		Add to favourites	加入收藏
+settings		The speakers or the headphones, whichever is playing. The volume keys change it anywhere.	扬声器或耳机，哪个在响就调哪个。音量键在任何地方都能调节音量。
+settings		The speakers or the headphones, whichever is playing.	扬声器或耳机，哪个在响就调哪个。
+settings		The volume keys change it anywhere.	音量键在任何地方都能调节音量。
+settings		Exit to stock desktop	退出到原桌面
+settings		Closes Banana and opens the handheld's original desktop (Anbernic Home). Banana stays installed; start it again from its icon or the original desktop.	关闭 Banana 并打开掌机自带的原桌面（Anbernic Home）。Banana 仍保持安装，可从它的图标或原桌面重新打开。
+settings		Default home screen	默认主屏幕
+settings		Lets you choose which app is the home screen: Banana, or the original desktop. The system asks you to pick.	选择哪个应用作为主屏幕：Banana 或原桌面。系统会弹窗让你选择。
+settings		Permissions guide	权限引导
+settings		Opens the guide to the permissions Banana uses: all files, modify system settings, location and nearby devices.	打开 Banana 所用权限的引导：所有文件访问、修改系统设置、定位和附近设备。
+settings		Couldn't open the original desktop.	无法打开原桌面。
+settings		New versions of BananaLauncher: checks GitHub for the newest release and opens its download page.	检查 GitHub 上 BananaLauncher 的最新版本，并打开其下载页面。
+settings		In the menu: Settings.	菜单中：设置。
+settings		Checking	检查中
+settings		No releases yet	尚无发布
+settings		A new version, from GitHub or a package on the card. It runs from the next restart.	新版本，来自 GitHub 或存储卡上的安装包。下次重启后生效。
+settings		A new version, from GitHub or a package on the card.	新版本，来自 GitHub 或存储卡上的安装包。
+settings		It runs from the next restart.	下次重启后生效。
+settings		Restarts into the other slot: the version that ran before the last update. Press A twice.	重启并切换到另一个槽位：上次更新之前运行的版本。按两次 A。
+settings		Restarts into the other slot: the version that ran before the last update.	重启并切换到另一个槽位：上次更新之前运行的版本。
+settings		Checking GitHub for the newest release...	正在向 GitHub 查询最新版本…
+settings		Newest release: {v}	最新版本：{v}
+settings		Newest release (test version): {v}	最新版本（测试版）：{v}
+settings		Up to date: {v} is the newest release	已是最新版本：{v} 是最新发布
+settings		No releases on GitHub yet	GitHub 上尚无发布版本
+settings		The check failed: {e}.	检查失败：{e}。
+settings		Asking GitHub (Wi-Fi needed) for the newest release of BananaLauncher...	正在向 GitHub（需要 Wi-Fi）查询 BananaLauncher 的最新版本…
+settings		A asks GitHub (Wi-Fi needed) whether a newer release of BananaLauncher is out. Nothing is downloaded until you open the download.	按 A 向 GitHub（需要 Wi-Fi）查询是否有更新版本的 BananaLauncher。在你打开下载之前不会下载任何内容。
+settings		The GitHub repository has no releases yet. When a release is published there, A finds it here.	GitHub 仓库目前还没有发布版本。一旦发布，按 A 就能在这里查到。
+settings		This is the newest release. A checks GitHub again.	这是最新版本。按 A 可再次检查 GitHub。
+settings		A opens the release page in the browser (Wi-Fi needed). Download it there, then open it to install the update. Your games, saves and settings stay.	按 A 在浏览器中打开发布页面（需要 Wi-Fi）。下载后打开即可安装更新。你的游戏、存档和设置都会保留。
+settings		A opens the APK's download in the browser (Wi-Fi needed). Download it there, then open it to install the update. Your games, saves and settings stay.	按 A 在浏览器中打开 APK 下载（需要 Wi-Fi）。下载后打开即可安装更新。你的游戏、存档和设置都会保留。
+settings		This release has no download.	这个版本没有可下载的文件。
+settings		Banana {v} is out	Banana {v} 已发布
+settings		The networks around: A on one joins it, with a password typed on the keyboard here (or by touch).	附近的网络：在某一项上按 A 即可加入，并在这里用键盘（或触摸）输入密码。
+settings		The networks around: A on one joins it, with a password typed on the keyboard here (or by touch).	附近的网络：在某一项上按 A 即可加入，并在这里用键盘（或触摸）输入密码。
+settings		The card on the network: {u} in a browser on a computer or phone on the same Wi-Fi. Name {n}, password {p} (Sharing name and password, below).	在同一个 Wi-Fi 下的电脑或手机浏览器里打开 {u}，即可访问存储卡。用户名 {n}，密码 {p}（见下方「共享名称和密码」）。
+settings		The card on the network: {u} in a browser on a computer or phone on the same Wi-Fi. Anyone on the network can open it with no password (Sharing login): leave it off on networks you don't trust.	在同一个 Wi-Fi 下的电脑或手机浏览器里打开 {u}，即可访问存储卡。同一网络中的任何人都能免密打开（共享登录）：在不受信任的网络上请保持关闭。
+settings		Syncing with {v}. It carries on if you leave this screen; the library shows the new games when it's done.	正在与 {v} 同步。离开此页面也会继续；完成后游戏库会显示新游戏。
+settings		A opens it, Y marks, X: copy, move, rename, delete, unpack, a new folder. B goes up.	A 打开，Y 标记，X：复制、移动、重命名、删除、解压、新建文件夹。B 返回上级。
+settings		This card/Android/data can't be read: that isn't allowed. A opens it, Y marks, X: copy, move, rename, delete, unpack, a new folder. B goes up.	无法读取这张卡的 Android/data：没有权限。A 打开，Y 标记，X：复制、移动、重命名、删除、解压、新建文件夹。B 返回上级。
+settings		Seen as RG DS while this page is open.	此页面打开期间显示为 RG DS。
+settings		The people who made this version / BananaOS:	制作这个版本 / BananaOS 的人们：

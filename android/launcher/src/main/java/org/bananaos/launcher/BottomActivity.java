@@ -28,7 +28,21 @@ public class BottomActivity extends Activity {
             c.hide(WindowInsets.Type.systemBars());
             c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         }
+        restoreBrightness();
     }
+
+    /** the bottom screen's brightness is this window's screenBrightness (Platform.brightness); put it back when the
+     * activity is made again */
+    private void restoreBrightness() {
+        float f = getSharedPreferences("banana", MODE_PRIVATE).getFloat("bottomBrightness", -1f);
+        if (f < 0) return;
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        if (lp.screenBrightness == f) return;
+        lp.screenBrightness = f;
+        getWindow().setAttributes(lp);
+    }
+
+    @Override protected void onResume() { super.onResume(); restoreBrightness(); }
 
     @Override protected void onDestroy() { if (current == this) current = null; super.onDestroy(); }
 

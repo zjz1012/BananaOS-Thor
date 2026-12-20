@@ -1071,10 +1071,15 @@ namespace banana
 			// the hints at the screen's foot, as pills: what the Home button does here (the buttons are the game's)
 			if (gameHome)
 			{
-				const std::string a = "Menu", b = "Hold: quick settings";
+				const std::string a = "Menu";
 				face("HOME", a, 18, faceWidth("HOME", a));
+#ifndef __ANDROID__
+				// (on Android the quick sheet needs banana-hwd with the key while a game has the focus: not to be
+				// promised where it isn't there; the A7 audit note, docs/ANDROID-AUDIT.md)
+				const std::string b = "Hold: quick settings";
 				const float bw = faceWidth("HOME", b, 400);
 				face("HOME", b, 622 - bw, bw);
+#endif
 			}
 			else
 			{

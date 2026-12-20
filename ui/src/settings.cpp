@@ -16,6 +16,7 @@
 #ifdef __ANDROID__
 #include "android_host.h"
 #include "android_launch.h"
+#include "android_platform.h"
 #endif
 #include <fcntl.h>
 #include <sys/file.h>
@@ -670,7 +671,9 @@ namespace banana
 			{ "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%" }, { "100", "200", "300", "400", "500", "600", "700", "800", "900", "1000" }, Item::BRIGHTNESS);
 		add(D, "picture", "Bottom brightness", "How bright the bottom screen is. F + volume changes both screens anywhere, in games too.", "", "bottom",
 			{ "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%" }, { "100", "200", "300", "400", "500", "600", "700", "800", "900", "1000" }, Item::BRIGHTNESS);
+#ifndef __ANDROID__
 		add(D, "picture", "Screen colours", "", "", "colors", {}, {}, Item::PAGE);
+#endif
 		// (as ROCKNIX's frontend, where its games are started by run-rocknix: start_banana.sh says so)
 		if (getenv("BANANA_ROCKNIX"))
 		{
@@ -683,7 +686,9 @@ namespace banana
 		}
 		add(D, "music", "Volume", "The speakers or the headphones, whichever is playing. The volume keys change it anywhere.", "", "",
 			{ "0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%" }, { "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100" }, Item::VOLUME);
+#ifndef __ANDROID__
 		add(D, "music", "Menu sounds", "The menu's clicks, and the cartridge sound when a game starts.", menu, "sounds", { "On", "Off" }, { "on", "off" });
+#endif
 		// the screensaver (main.cpp's Saver): the AYN Thor's OLED panels only, whose themes have one (bananas raining)
 		if (board_() == "thor")
 		{
@@ -691,8 +696,10 @@ namespace banana
 				menu, "screensaver_seconds", { "After 30 s", "After 1 minute", "After 2 minutes", "After 5 minutes", "After 10 minutes", "Off" },
 				{ "30", "60", "120", "300", "600", "0" });
 		}
+#ifndef __ANDROID__
 		items.back().hints = { "The menu plays its sounds.", "The menu is silent. Games keep their sound." };
 		add(D, "music", "Speaker EQ", "", "", "speaker_eq_page", {}, {}, Item::PAGE);
+#endif
 		add(D, "picture", "Shown systems", "Which systems are on the home row. A opens the list.", "", "shelves", {}, {}, Item::PAGE);
 		add(D, "picture", "Menu look", "The top screen's motion, battery and clock, the boot animation, and the DS cartridges.", "", "menu_look", {}, {}, Item::PAGE);
 		// the Menu look page (Display & sound > Menu look)
@@ -709,6 +716,7 @@ namespace banana
 			add(ML, "picture", "DS cartridges", "What the DS cartridges on the bottom screen show. The top screen keeps the box art.", menu, "ds_cart_art", { "Box art", "Game icon" }, { "box", "icon" });
 			items.back().hints = { "The covers Box art fetched. A game without one shows its own icon.", "Each game's own icon, as the DSi menu shows it." };
 		}
+#ifndef __ANDROID__
 		const char* P = "Sleep & power";
 		// (as ROCKNIX's frontend its own sleep is the handheld's: the power button and the lid put it to sleep, there is no
 		// idle sleep or dim, and it wakes its own way; asleep long enough it turns off, which the row below sets there)
@@ -776,9 +784,11 @@ namespace banana
 		add(P, "moon", "LEDs", "The lights on the handheld: green, red when the battery is low, amber while charging.", power, "led_brightness",
 			{ "Bright", "Dim", "Off" }, { "255", "40", "0" });
 		items.back().hints = { "Full brightness.", "Softer lights.", "No lights." };
+#endif
 		// Nintendo DS: what both emulators share (the emulator, quick resume, the DS's language and name, the buttons),
 		// then a page for each emulator's own settings, in that emulator's files, both whichever is chosen (to set one up
 		// before switching to it). Both draw the DS's 3D with SuperDrastic's Gengis Engine, always (run-drastic, run-bananads).
+#ifndef __ANDROID__
 		const char* N = "Nintendo DS";
 #ifndef __ANDROID__
 		// (on Android the DS emulator is launch.nds: Other systems > Emulators, android/system/launch.conf's [nds])
@@ -911,9 +921,11 @@ namespace banana
 			add(SD, "nds", "Reset DraStic", "Puts all of DraStic's settings back to Banana's. Saves, states and cheats stay. Press A twice.",
 				"", "nds-reset-drastic", { "" }, { "" }, Item::ACTION);
 		}
+#endif
 		// Other systems (RetroArch): what every game shares, then pages: Second screen (the game panel and its companions),
 		// Picture & sound, Emulators (each system's core, when it has a choice) and Buttons (a page for each system)
 		const char* O = "Other systems";
+#ifndef __ANDROID__
 		add(O, "gamepad", "Screen", "Which screen other systems' games play on.",
 			"/data/retroarch/retroarch.cfg", "video_monitor_index", { "Top", "Bottom" }, { "2", "1" });
 		items.back().hints = { "Games play on the top screen.", "Games play on the bottom screen." };
@@ -963,6 +975,7 @@ namespace banana
 				menu, "ra_vsync", { "On", "Off" }, { "on", "off" });
 			items.back().hints = { "Nothing tears.", "Games run as fast as they can. The screen can show a half-drawn frame." };
 		}
+#endif
 		// the Emulators page (Other systems > Emulators): a row once some system has two cores to choose from
 		{
 			const char* EM = "Emulators";
@@ -1022,10 +1035,12 @@ namespace banana
 			if (items.size() > before)
 				add(O, "gamepad", "Emulators", "Which emulator each system uses, where there is more than one.", "", "ra_cores", {}, {}, Item::PAGE);
 		}
+#ifndef __ANDROID__
 		// L2, R2, L3 and R3 alone in RetroArch's games (the page below; run-retroarch, bananad)
 		add(O, "gamepad", "Buttons", "Each system's buttons: what L2, R2, L3 and R3 do, and A/B and X/Y swapped.", "", "ra_buttons", {}, {}, Item::PAGE);
 		add(O, "gamepad", "Reset RetroArch", "Puts RetroArch's settings back to Banana's. Saves, states and your account stay. Press A twice.",
 			"", "ra_reset", { "" }, { "" }, Item::ACTION);
+#endif
 		const char* W = "Network";
 		add(W, "phone", "Wi-Fi", "The wireless network.", menu, "wifi", { "On", "Off" }, { "on", "off" });
 		items.back().hints = { "Wi-Fi on. A on Networks joins one.", "Wi-Fi off. Saves battery." };
@@ -1109,7 +1124,16 @@ namespace banana
 			add(S, "gear", "Time zone", "Your time zone, for the clock and your games. Summer time is included.",
 				menu, "timezone", names, tzs);
 		}
+#ifdef __ANDROID__
+		add(S, "gear", "Exit to stock desktop", "Closes Banana and opens the handheld's original desktop (Anbernic Home). Banana stays installed; start it again from its icon or the original desktop.", "", "home_stock", { "" }, { "" }, Item::ACTION);
+		add(S, "gear", "Default home screen", "Lets you choose which app is the home screen: Banana, or the original desktop. The system asks you to pick.", "", "home_default", { "" }, { "" }, Item::ACTION);
+		add(S, "gear", "Permissions guide", "Opens the guide to the permissions Banana uses: all files, modify system settings, location and nearby devices.", "", "permissions_guide", { "" }, { "" }, Item::ACTION);
+#endif
+#ifdef __ANDROID__
+		add(S, "gear", "Updates", "New versions of BananaLauncher: checks GitHub for the newest release and opens its download page.", "", "sys_updates", {}, {}, Item::PAGE);
+#else
 		add(S, "gear", "Updates", "New versions of Banana: checking, installing, and going back.", "", "sys_updates", {}, {}, Item::PAGE);
+#endif
 		// the Features page (System > Features): Banana's optional features as plugins (plugins.h): a row each, on or
 		// off; off hides that feature's pages and stops what it runs
 		if (!plugins::all().empty())
@@ -1200,12 +1224,19 @@ namespace banana
 				{ "F + volume", "Brightness", "Everywhere, in games too: both screens' backlights together. Each screen's own: Settings > Display & sound." },
 				{ "Power", "Sleep", "Everywhere: a press sleeps (a game is paused where it is), a press wakes. Closing the lid does the same." },
 				{ "Hold power", "Shut down", "Everywhere: held for 2 seconds. A game running saves first." },
-				{ "Menu: START", "Settings", "In the menu: Settings. Y there: Sleep, Restart and Shut down." },
+				{ "Menu: START", "Settings",
+#ifdef __ANDROID__
+				"In the menu: Settings."
+#else
+				"In the menu: Settings. Y there: Sleep, Restart and Shut down."
+#endif
+			},
 				{ "Menu: SELECT", "Search", "In the menu: search every system's games by name." },
 				{ "Menu: X", "Resume, options", "On the home row: the system's last game. On a game: its page (name, box art, emulator, delete)." },
 				{ "Menu: L / R", "A page", "In a game list or a settings list: five at a time. Up and down too." },
 			});
 			const char* dsHelp = "In a DS game, in both emulators, as Nintendo DS > Buttons has it now; that page gives it another job.";
+#ifndef __ANDROID__
 			rows("SuperDrastic hotkeys", "nds", {
 				{ "F", "Its menu", "In SuperDrastic: save, load, quick settings (volume, brightness), quit." },
 				{ "F + START", "Quit", "In SuperDrastic: back to the menu, the spot saved to resume from when Quick resume is on." },
@@ -1222,11 +1253,13 @@ namespace banana
 				{ "F + L", "Load state", "In BananaDS: slot 1, loaded back." },
 			});
 			buttonRows("BananaDS hotkeys", "nds", dsHelp, "", "nds_btn_", "", {}, {}, Item::INFO);
+#endif
 		}
 		// Power: Y on the groups (no tile of its own: the grid is the six above), straight from the home screen's START
 		// the DS buttons page (Nintendo DS > Buttons): L2, R2, L3 and R3's jobs in banana/settings.conf (nds_btn_*, defaults
 		// in settings_defaults.cpp), given to both emulators as they start (nds-buttons: BananaDS's input.<button>, DraStic's
 		// controls and SuperDrastic's DSFLIP_SWAP_BUTTONS). The other buttons are the DS's own, as printed
+#ifndef __ANDROID__
 		{
 			const char* DB = "DS buttons";
 			const std::vector<std::string> names = { "Swap screens", "Fast-forward", "Blow on the mic", "Save state", "Load state", "Menu",
@@ -1240,9 +1273,11 @@ namespace banana
 			add(DB, "nds", "Reset buttons", "Puts L2, R2, L3 and R3 back to Banana's, A, B, X and Y as printed. Press A twice.",
 				"", "nds-reset-ds-buttons", { "" }, { "" }, Item::ACTION);
 		}
+#endif
 		// the other systems' buttons (Other systems > Buttons): a page for each system, its L2, R2, L3 and R3's jobs and
 		// Swap A/B and X/Y in banana/settings.conf (ra_btn_l2.<system>... ra_swap_ab.<system>; run-retroarch). No line:
 		// the image's template (R2 fast-forwards in the 2D systems' games), else the game's own and as printed
+#ifndef __ANDROID__
 		{
 			const char* RB = "Other systems buttons";
 			for (const auto& sys : RA_SYSTEMS)
@@ -1273,10 +1308,13 @@ namespace banana
 					menu, ("ra_swap_ab." + id).c_str(), { "Off", "On" }, { "off", "on" });
 			}
 		}
+#endif
+#ifndef __ANDROID__
 		const char* PW = "Power";
 		add(PW, "moon", "Sleep", "Puts the handheld to sleep, as a press of the power button does. Your game pauses. Press A twice.", "", "sleep", { "" }, { "" }, Item::ACTION);
 		add(PW, "gear", "Restart", "Restarts the handheld. Press A twice.", "", "reboot", { "" }, { "" }, Item::ACTION);
 		add(PW, "gear", "Shut down", "Turns the handheld off. Press A twice. (Or hold the power button.)", "", "poweroff", { "" }, { "" }, Item::ACTION);
+#endif
 		// the Home server page (Network > Home server), behind its feature
 		if (plugins::on(data, "homesync"))
 		{
@@ -1389,7 +1427,7 @@ namespace banana
 			{ "Display & sound", { "Volume", "Speaker EQ", "Top brightness", "Bottom brightness", "Theme", "Accent colour", "Screensaver", "Shown systems", "Menu sounds", "Screen colours", "Menu look", "Text on accent" } },
 			{ "Network", { "Wi-Fi", "Network", "Bluetooth", "Home server", "File sharing", "LinkSave", "Syncthing" } },
 			{ "Sleep & power", { "Sleep when idle", "Closing the lid", "Dim when idle", "Power off after sleeping", "LEDs", "Waking up" } },
-			{ "System", { "Updates", "Language", "Time zone", "Plugins", "Box art", "Accounts", "Hotkeys", "About", "Credits", "First-time setup", "Reset system settings", "Reset emulator settings" } },
+			{ "System", { "Updates", "Language", "Time zone", "Exit to stock desktop", "Default home screen", "Permissions guide", "Plugins", "Box art", "Accounts", "Hotkeys", "About", "Credits", "First-time setup", "Reset system settings", "Reset emulator settings" } },
 			{ "SuperDrastic", { "Shader", "3D resolution", "CPU clock", "Frame pacing", "Threaded 3D", "Microphone", "Low latency (experimental)", "Hotkeys", "Reset buttons", "Reset DraStic" } },
 			{ "BananaDS", { "Shader", "3D resolution", "CPU clock", "Frame pacing", "Timing", "DS CPU speed", "Microphone", "Mic sensitivity", "Edge marking", "Fog", "Low latency (experimental)", "Hotkeys", "Reset BananaDS" } },
 			{ "Picture & sound", { "Shader", "Screen border", "VSync", "Audio latency" } },
@@ -1413,6 +1451,44 @@ namespace banana
 			return ra != rb ? ra < rb : place(a.section, a.label) < place(b.section, b.label);
 		});
 	}
+
+#ifdef __ANDROID__
+	// Android: an ordinary app can't switch Wi-Fi or Bluetooth. The two rows show Android's own radio state (read from
+	// the tools, which ask the platform), and a press opens Android's Wi-Fi panel or Bluetooth page (Platform.java).
+	static std::string radioToolOut(const std::string& cmd)
+	{
+		std::string o;
+		if (FILE* f = popen((cmd + " 2>/dev/null").c_str(), "r"))
+		{
+			char buf[512];
+			while (size_t n = fread(buf, 1, sizeof buf, f)) o.append(buf, n);
+			pclose(f);
+		}
+		return o;
+	}
+	static bool wifiRadioOnFrom(const std::string& o)
+	{
+		std::istringstream in(o);
+		for (std::string ln; std::getline(in, ln);)
+		{
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
+			if (ln.compare(0, 10, "wpa_state=") == 0) return ln.substr(10) != "INTERFACE_DISABLED";
+		}
+		return false;
+	}
+	static bool btRadioOnFrom(const std::string& o)
+	{
+		bool on = false;
+		std::istringstream in(o);
+		for (std::string ln; std::getline(in, ln);)
+		{
+			while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
+			if (ln == "on") on = true;
+			else if (ln == "off") on = false;
+		}
+		return on;
+	}
+#endif
 
 	void Settings::load(Item& it)
 	{
@@ -1506,6 +1582,15 @@ namespace banana
 			int n = atoi(v.c_str());
 			it.at = n == 0 ? 2 : (n < 100 ? 1 : 0);
 		}
+#ifdef __ANDROID__
+		if (it.key == "wifi" || it.key == "bluetooth")
+		{
+			const bool on = it.key == "wifi" ? wifiRadioOnFrom(radioToolOut(wifiTool + " status"))
+				: btRadioOnFrom(radioToolOut(btTool + " status"));
+			for (size_t i = 0; i < it.values.size(); i++)
+				if (it.values[i] == (on ? "on" : "off")) it.at = (int)i;
+		}
+#endif
 	}
 
 	void Settings::refreshInfo()
@@ -1560,6 +1645,9 @@ namespace banana
 		std::string ra = readLine("/usr/share/retroarch/version");
 		if (!ra.empty()) a << " RetroArch " << ra << ", updated with BananaOS.";
 		about = a.str();
+#ifdef __ANDROID__
+		readOnline();
+#endif
 	}
 
 	int Settings::groupOf(int item) const
@@ -1635,6 +1723,18 @@ namespace banana
 	void Settings::save(const Item& it)
 	{
 		const std::string& v = it.values[it.at];
+#ifdef __ANDROID__
+		if (it.key == "wifi" || it.key == "bluetooth")
+		{
+			// Android doesn't let an ordinary app switch either radio: the platform asks, and opens Android's Wi-Fi
+			// panel or Bluetooth page when it can't; the row keeps the radio's real state (load reads it)
+			spawn(it.key == "wifi" ? wifiTool.c_str() : btTool.c_str(), v == "on" ? "up" : "down");
+			Item& row = const_cast<Item&>(it);
+			load(row);
+			if (it.key == "bluetooth") { btEnabled = btOn(); if (!btEnabled) btDevs.clear(); }
+			return;
+		}
+#endif
 		if (it.key == "ra_shader") unlink("/data/banana/.ra-shader");	// (apply this choice even if it matches the marker)
 		if (it.key == "ds_language")
 		{
@@ -1653,6 +1753,10 @@ namespace banana
 			std::string b = std::string("/sys/class/backlight/") + BACKLIGHT[i];
 			int max = atoi(readLine(b + "/max_brightness").c_str());
 			if (max > 0) std::ofstream(b + "/brightness") << std::max(1, (max * pm + 500) / 1000) << "\n";
+#ifdef __ANDROID__
+			// (the app's own panel control: DisplayManager, else the system's per-panel Settings values)
+			platform::get().setBrightness(i, pm);
+#endif
 			// both panels' levels kept for bananad to restore at boot: this one changed, the other as it was
 			int other = backlightPair(data + "/backlight", 1 - i);
 			if (other <= 0)
@@ -1810,6 +1914,9 @@ namespace banana
 		{
 			if (dir <= 0) return NONE;
 			if (it.key == "developer") { recordEvent("settings", "Developer options"); openSection("Developer options"); return MOVED; }
+#ifdef __ANDROID__
+			if (it.key == "sys_updates") { openUpdates(); return MOVED; }
+#endif
 			if (it.key == "scrape") { startScrape(); return MOVED; }
 			if (it.key == "colors") { openColors(); return MOVED; }
 			if (it.key == "speaker_eq_page") { openEq(); return MOVED; }
@@ -1864,6 +1971,19 @@ namespace banana
 		if (it.kind == Item::ACTION)
 		{
 			if (dir <= 0) { armed = -1; return MOVED; }
+#ifdef __ANDROID__
+			if (it.key == "home_stock")
+			{
+				armed = -1;
+				int st = 1;
+				android::javaCall({ "home", "stock" }, &st);
+				if (st == 0) { mOpen = false; return CLOSED; }
+				message = "Couldn't open the original desktop.";
+				return MOVED;
+			}
+			if (it.key == "home_default") { armed = -1; android::javaCall({ "home", "role" }); message.clear(); return MOVED; }
+			if (it.key == "permissions_guide") { armed = -1; android::javaCall({ "permissions", "open" }); return MOVED; }
+#endif
 			if (it.key == "dev_hide" && armed == sel)
 			{
 				armed = -1;
@@ -3372,7 +3492,8 @@ namespace banana
 			help = n.empty() ? "Not paired. A looks for Romhost on the network (Homeport > ROMs > Pair a device shows its code); when none answers, type the address of a Romhost or a RomM server (a name or IP, and :port if it isn't the usual one). For RomM, the handheld then shows an address to open in RomM to approve it."
 				: "Paired with " + n + ". A pairs again (another server, or after the handheld was removed there).";
 		}
-		if (cur.key == "hs_sync" && !syncLine.empty() && !syncing())
+		if (cur.key == "hs_sync" && homeServer().empty()) help = "Not paired yet: Server, above, pairs the handheld.";
+		else if (cur.key == "hs_sync" && !syncLine.empty() && !syncing())
 		{
 			std::istringstream in(syncLine.substr(syncLine.find(' ') + 1));
 			int g = 0, rm = 0, up = 0, dn = 0, cf = 0, er = 0;
@@ -3578,7 +3699,12 @@ namespace banana
 		const bool crumbs = material() && lay();	// (the crumb "Settings · <section>"; the value is on the row)
 		if (crumbs) { text("Settings", true, 17, 170, HEAD_SECTION_Y, p.muted, true, 1.4f); text(cur.section, true, 22, 170, HEAD_VALUE_Y, p.muted); }
 		else text(cur.section, true, 17, 170, HEAD_SECTION_Y, p.muted, true, 1.4f);
-		textFit(cur.label, true, 30, 170, HEAD_LABEL_Y, 420, p.ink, true);
+		{
+			// a long setting name (Nintendo Entertainment System) shrinks to fit the header instead of being cut
+			float ls = 30;
+			while (ls > 18 && text(cur.label, true, ls, 0, 0, p.ink, false, 0, true) > 420) ls -= 1;
+			textFit(cur.label, true, ls, 170, HEAD_LABEL_Y + (30 - ls) * 0.45f, 420, p.ink, true);
+		}
 		std::string value = cur.kind == Item::CHOICE || cur.kind == Item::BRIGHTNESS || cur.kind == Item::VOLUME ? cur.names[cur.at] : "";
 		if (!value.empty() && !crumbs) textFit(value, true, 22, 170, HEAD_VALUE_Y, 420, p.accent, true);
 		std::string help = helpOf(sel);
@@ -3704,12 +3830,16 @@ namespace banana
 			}
 			else if (it.kind == Item::PAGE && it.key == "network") { AsNamed named(*this, wstat.connected); v = wstat.connected ? fit(wstat.ssid, true, 19, 300) : (wifiOn() ? "Choose" : ""); nameValue = wstat.connected; }
 			else if (it.kind == Item::PAGE && it.key == "bt_devices") v = btRow();
+#ifdef __ANDROID__
+			else if (it.kind == Item::PAGE && it.key == "sys_updates") v = checkJob.running() ? "Checking" : onlineNewer() ? "New: " + online.latest : online.state == "current" ? "Up to date" : "";
+#else
 			else if (it.kind == Item::PAGE && (it.key == "update" || it.key == "sys_updates")) v = updatesWaiting(updatesDir, runDir, version);	// (and on its page's row)
+#endif
 			else if (it.kind == Item::PAGE && it.key == "share_account") v = fit(shareUser(), true, 19, 300);
 			else if (it.kind == Item::PAGE && it.key == "ds_name") { v = dsName().empty() ? "Not set" : dsName(); nameValue = v != "Not set"; }
 			else if (it.kind == Item::PAGE && (it.key == "scrape" || it.key == "sys_boxart")) v = scrapeShort();
 			else if (it.kind == Item::PAGE && (it.key == "homesync" || it.key == "hs_server")) v = hsStep ? "Pairing" : homeServer().empty() ? "Not paired" : fit(homeServer(), true, 19, 300);
-			else if (it.kind == Item::PAGE && it.key == "hs_sync") v = syncShort();
+			else if (it.kind == Item::PAGE && it.key == "hs_sync") v = homeServer().empty() ? "Not paired" : syncShort();
 			else if (it.kind == Item::PAGE && (it.key == "ls_page" || it.key == "ls_sync")) v = lsShort();
 			else if (it.kind == Item::PAGE && (it.key == "ls_url" || it.key == "ls_user" || it.key == "ls_pass"))
 			{
@@ -3898,6 +4028,9 @@ namespace banana
 		}
 		bool changed = scrapeChanged || changed0;
 		changed |= btUpdate();
+#ifdef __ANDROID__
+		changed |= radioUpdate();
+#endif
 		if (fm && updateFiles(t)) changed = true;	// (a job's progress, its end)
 		if (bs && page == BSHARE && updateBshare(t)) changed = true;
 		if (srv && updateServers(t)) changed = true;	// (also under the keyboard: a login answered; Files' row of the job)
@@ -4355,7 +4488,11 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 	// ---- Bluetooth: the devices, pairing and connecting (the bluetooth script) -------------------------------------
 	bool Settings::btOn() const
 	{
+#ifdef __ANDROID__
+		return btRadioOnFrom(radioToolOut(btTool + " status"));	// (Android's own Bluetooth: an app doesn't switch it)
+#else
 		return getConfValue(data + "/settings.conf", "bluetooth", getConfValue("/etc/banana/settings.conf", "bluetooth", "off")) == "on";
+#endif
 	}
 
 	// switched on from the devices page (X): kept as the Bluetooth row's would be (the scan's command brings it up)
@@ -4373,6 +4510,50 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 		if (!names.empty()) return names;
 		return btEnabled ? "Choose" : "";
 	}
+
+#ifdef __ANDROID__
+	// (Android: the Wi-Fi and Bluetooth rows follow Android's radio state while Settings is open: switched in Android's
+	// own panel or page, the rows catch up when the player comes back)
+	bool Settings::radioUpdate()
+	{
+		std::string out;
+		if (radioJob.take(out))
+		{
+			bool changed = false;
+			bool wifiReal = false, btReal = false, wifiSeen = false, btSeen = false;
+			std::istringstream in(out);
+			for (std::string ln; std::getline(in, ln);)
+			{
+				while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
+				if (ln.compare(0, 10, "wpa_state=") == 0) { wifiReal = ln.substr(10) != "INTERFACE_DISABLED"; wifiSeen = true; }
+				else if (ln == "on" || ln == "off") { btReal = ln == "on"; btSeen = true; }
+			}
+			for (auto& it : items)
+			{
+				if (it.key != "wifi" && it.key != "bluetooth") continue;
+				if (it.key == "wifi" ? !wifiSeen : !btSeen) continue;
+				const bool on = it.key == "wifi" ? wifiReal : btReal;
+				for (size_t i = 0; i < it.values.size(); i++)
+					if (it.values[i] == (on ? "on" : "off") && it.at != (int)i) { it.at = (int)i; changed = true; }
+			}
+			if (btSeen && btReal != btEnabled)
+			{
+				btEnabled = btReal;
+				changed = true;
+				if (!btEnabled) btDevs.clear();
+				else if (page == BLUETOOTH) btScan();
+			}
+			nextRadio = now + 1.5;
+			return changed;
+		}
+		if ((page == LIST || page == NETWORKS || page == BLUETOOTH) && !radioJob.running() && now >= nextRadio)
+		{
+			radioJob.start(wifiTool + " status; " + btTool + " status", sync);
+			nextRadio = now + 1.5;
+		}
+		return false;
+	}
+#endif
 
 	void Settings::openBluetooth()
 	{
@@ -4743,10 +4924,16 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 		{ const char* tv = getenv("BANANA_VERSION"); version = tv ? tv : readLine("/etc/banana/version"); }
 		slot = readLine(runDir + "/slot");
 		{ const char* tb = getenv("BANANA_BOARD"); board = tb ? tb : readLine("/etc/banana/board"); }
+#ifdef __ANDROID__
+		pkgs.clear();
+		readOnline();
+		downloading = false;
+#else
 		listPkgs();
 		readOnline();
 		downloading = false;
 		pollDownload();		// a download started before (it goes on while the page is closed)
+#endif
 	}
 
 	// "0.5.0-beta.3" -> its numbers then the pre-release's (a release ranks after all of its pre-releases)
@@ -4866,6 +5053,8 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 			else if (k == "prerelease_setting") o.preSetting = v;
 			else if (k == "channel") o.channel = v;
 			else if (k == "prerelease") o.pre = v == "1";
+			else if (k == "url") o.url = v;
+			else if (k == "apk") o.apk = v;
 			else if (k == "size") o.size = atoll(v.c_str());
 			else if (k == "checked") o.checked = atoll(v.c_str());
 		}
@@ -5029,6 +5218,14 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 		auto mb = [](long long b) { return std::to_string((b + 524288) / 1048576); };
 		tag.clear(); act.clear();
 		if (checkJob.running()) return "Checking for updates...";
+#ifdef __ANDROID__
+		if (onlineNewer()) { tag = online.apk.empty() ? "GitHub" : "APK"; act = "Open"; return "Banana " + online.latest + " is out"; }
+		act = "Check";
+		if (online.state == "current") tag = "Up to date";
+		else if (online.state == "none") tag = "No releases yet";
+		else if (online.state == "error") tag = "Failed";
+		return "Check for updates";
+#endif
 		if (downloading)
 		{
 			if (dlLine == "verifying") return "Checking the download...";
@@ -5062,6 +5259,18 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 	Settings::Result Settings::pressOnline()
 	{
 		if (checkJob.running()) return NONE;
+#ifdef __ANDROID__
+		if (onlineNewer())
+		{
+			const std::string url = !online.apk.empty() ? online.apk : online.url;
+			if (url.empty()) { message = "This release has no download."; return MOVED; }
+			int st = 1;
+			android::javaCall({ "openurl", url }, &st);
+			return MOVED;
+		}
+		startCheck();
+		return MOVED;
+#endif
 		if (downloading)
 		{
 			// A cancels: what came stays in .partial, and the next Download carries on from there
@@ -5606,6 +5815,13 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 			if (k == Key::A || k == Key::B) { installView = false; armed = -1; return MOVED; }
 			return NONE;
 		}
+#ifdef __ANDROID__
+		if (k == Key::A) { if (usel == 0) return pressOnline(); return NONE; }
+		if (k == Key::X || k == Key::Y) { if (!checkJob.running()) startCheck(); return MOVED; }
+		if (k == Key::B || k == Key::LEFT) { page = LIST; armed = -1; message.clear(); return MOVED; }
+		if (k == Key::START) { page = LIST; mOpen = false; return CLOSED; }
+		return NONE;
+#endif
 		switch (k)
 		{
 		case Key::UP: case Key::DOWN:
@@ -5682,6 +5898,52 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 
 	void Settings::renderUpdates()
 	{
+#ifdef __ANDROID__
+		SPal p = pal(light);
+		be->beginScreen(0);
+		box("screen", false, 0, 0, 640, 480);
+		box("hero", false, 18, 20, 604, 436);
+		icon("gear", 50, 56, 3);
+		text("System", true, 17, 170, 62, p.muted, true, 1.4f);
+		text("Update", true, 30, 170, 88, p.ink);
+		std::string st = "Running " + (version.empty() ? std::string("dev") : version);
+		text(fit(st, true, 22, 420), true, 22, 170, 130, p.accent);
+		std::string found;
+		if (checkJob.running()) found = "Checking GitHub for the newest release...";
+		else if (onlineNewer()) found = std::string(online.pre ? "Newest release (test version): " : "Newest release: ") + online.latest;
+		else if (online.state == "current") found = "Up to date: " + online.latest + " is the newest release";
+		else if (online.state == "none") found = "No releases on GitHub yet";
+		else if (online.state == "error") found = "The check failed";
+		if (!found.empty()) text(fit(found, false, 20, 540), false, 20, 50, 176, p.ink);
+		std::string help;
+		if (checkJob.running()) help = "Asking GitHub (Wi-Fi needed) for the newest release of BananaLauncher...";
+		else if (!message.empty()) help = message;
+		else if (online.state == "error") help = "The check failed: " + online.error + ".";
+		else if (onlineNewer())
+			help = std::string("A opens ") + (online.apk.empty() ? "the release page" : "the APK's download") + " in the browser (Wi-Fi needed). Download it there, then open it to install the update. Your games, saves and settings stay.";
+		else if (online.state == "current") help = "This is the newest release. A checks GitHub again.";
+		else if (online.state == "none") help = "The GitHub repository has no releases yet. When a release is published there, A finds it here.";
+		else help = "A asks GitHub (Wi-Fi needed) whether a newer release of BananaLauncher is out. Nothing is downloaded until you open the download.";
+		wrapped(help, 20, 50, found.empty() ? 196 : 214, 540, 7, p.muted);
+		be->endScreen();
+
+		be->beginScreen(1);
+		box("screen", false, 0, 0, 640, 480);
+		box("bubble", false, 18, 14, 604, 54);
+		text("Updates", true, 22, 38, 28, p.ink);
+		std::string otag, oact;
+		std::string orow = onlineRow(otag, oact);
+		box("pick", true, 18, 82, 604, 56);
+		Color c = p.onPick;
+		float tw = otag.empty() ? 0 : text(otag, true, 17, 0, 0, c, false, 0, true);
+		text(fit(orow, true, 20, 560 - tw - 24), true, 20, 38, 98, c);
+		if (tw > 0) text(otag, true, 17, 586 - tw, 100, checkJob.running() || onlineNewer() ? p.onPickAccent : c);
+		text("GitHub: zjz1012/BananaOS-Thor", true, 17, 38, 170, p.muted);
+		float bw = faceWidth("B", "Back");
+		face("B", "Back", 18, bw);
+		if (!oact.empty()) { float aw = faceWidth("A", oact); face("A", oact, 622 - aw, aw); }
+		be->endScreen();
+#else
 		if (installView) { renderInstall(); return; }
 		SPal p = pal(light);
 		const std::string& bd = board.empty() ? online.board : board;	// (/etc/banana/board, or the check's)
@@ -5809,6 +6071,7 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 			face("Y", ya, 320 - yw / 2, yw);
 		}
 		be->endScreen();
+#endif
 	}
 
 	// ---- the credits ------------------------------------------------------------------------------------------------

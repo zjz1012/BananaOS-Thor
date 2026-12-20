@@ -641,7 +641,7 @@ namespace banana
 		// line in /run/banana/update-download, polled). The page's first row is the online one, the packages follow.
 		struct Online
 		{
-			std::string state, lastState, current, latest, file, notes, error, board, preSetting, channel;
+			std::string state, lastState, current, latest, file, notes, error, board, preSetting, channel, url, apk;
 			bool pre = false;
 			long long size = 0, checked = 0;
 		};
@@ -685,6 +685,13 @@ namespace banana
 		bool btScanning = false, btScanned = false, btEnabled = false;
 		std::string btBusy, btBusyName, btVerb;	// the device a pair / connect / ... is running for, its name, the verb
 		double btNextList = 0;
+#ifdef __ANDROID__
+		// (Android: an ordinary app can't switch Wi-Fi or Bluetooth: the rows follow Android's own radio state, read
+		// from the tools every so often, and a press opens Android's Wi-Fi panel or Bluetooth page)
+		wifi::Job radioJob;
+		double nextRadio = 0;
+		bool radioUpdate();
+#endif
 		bool btOn() const;
 		bool btUpdate();	// (update's part: the jobs' answers) true when something changed
 		void btSetOn(bool on);

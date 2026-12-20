@@ -185,9 +185,9 @@ namespace banana
 
 		// the tools this layer stands in for; the rest of /usr/libexec/banana is missing on Android (status 127)
 		static const std::set<std::string> TOOLS = {
-			"volume", "backlight", "handheld", "sysstat", "wifi", "bluetooth", "banana-perf", "timezone",
+			"volume", "backlight", "handheld", "sysstat", "wifi", "bluetooth", "banana-perf", "timezone", "update",
 			// (TODO(android), each answered 127 for now: see android/launcher/README.md, "Stubbed")
-			"update", "steam", "pc-games", "rocknix-options", "nds-reset", "ra-reset", "ssh", "sd2", "boot-log",
+			"steam", "pc-games", "rocknix-options", "nds-reset", "ra-reset", "ssh", "sd2", "boot-log",
 			"saves-flat", "data-layout", "data-link", "tune", "panel-tune", "one-panel", "usb-debug", "sound-server",
 		};
 
@@ -253,6 +253,14 @@ namespace banana
 			if (t == "wifi") return p.wifi(args, out);
 			if (t == "bluetooth") return p.bluetooth(args, out);
 			if (t == "timezone") return p.setTimeZone(verb) ? 0 : 1;
+			if (t == "update")
+			{
+				// Settings > System > Updates on Android: the launcher's own GitHub release check (Platform.java's
+				// update): the script's .check under banana/updates, in the script's own fields; other verbs of the
+				// package script (list, download, apply, cancel, beta-*) have no Android form
+				if (verb == "check") { int st = 1; out = android::javaCall({ "update", "check" }, &st); return st == 0 ? 0 : 1; }
+				return 2;
+			}
 			if (t == "share")
 			{
 				// Settings > Network > File sharing on Android: the app's own HTTP file server (FileServer.java) in

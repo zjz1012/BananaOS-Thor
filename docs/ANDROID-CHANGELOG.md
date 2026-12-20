@@ -143,6 +143,26 @@ adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
   标题截断/立即同步状态等 P1 项。
 - 待确认的原版功能调整方案（隐藏 Linux 专属项、新增退出桌面入口、修复项）列在 `ANDROID-AUDIT.md` §4，确认后实施。
 
+## 2026-12-20 调整落地（A1–A10 确认版）
+
+按 `ANDROID-AUDIT.md` §4 确认的方案实施并真机验证：
+
+- **隐藏 Linux 专属项**：Nintendo DS 磁贴、休眠与电源整页、Power 组三项、显示与声音里的 屏幕色彩/扬声器均衡器/菜单音效、
+  其他系统页仅保留「模拟器」；QuickSheet 提示在 Android 隐藏。
+- **系统页新增**：退出到原桌面、默认主屏幕（`RoleManager` 系统选择器）、权限引导；「更新」改为查
+  `zjz1012/BananaOS-Thor` GitHub Release 并打开下载/发布页。
+- **权限引导**：新增 `PermissionsActivity`（所有文件访问/修改系统设置/定位/附近设备），首启未授权时自动进入，
+  系统页可再次进入；定位卡在权限已授但系统定位关闭时提示「打开定位开关」。
+- **修复**：上屏亮度（`SCREEN_BRIGHTNESS`）+ 下屏亮度（`BottomActivity` 窗口 `LayoutParams.screenBrightness`，绕开
+  `secondary_brightness` 被 `SettingsProvider` 拒绝的问题）；设备名 RG DDS；Wi-Fi 状态/扫描；蓝牙权限与设备页；
+  中文翻译补齐；模拟器页标题不再裁切；「立即同步」未配对显示「未配对」。
+- **Wi-Fi/蓝牙行跟随 Android 实际状态**：`settings.cpp` 在 Android 下 `load()` 读真实状态、`radioUpdate()` 每 1.5s（核心空闲时约 5s）
+  轮询同步；点击时调平台打开 Android Wi-Fi 面板/蓝牙设置页，不再出现配置值与系统实际不符的假开关。
+- **下屏恢复**：`HomeActivity.startBottom()` 每次 `onResume` 重新拉起下屏 `BottomActivity`，从原桌面返回后下屏不再停留在
+  `launcher3` 的 SecondaryDisplayLauncher。
+- 回归：设置首页/系统页/显示与声音/其他系统/模拟器/关于/Wi-Fi 扫描（系统定位开启时 6 个网络）/蓝牙/家庭服务器/更新页/
+  权限引导/退出原桌面并返回 全部通过；测后已恢复 `/sdcard/banana/backlight`（700 700）、上屏亮度 179、系统定位关闭。
+
 ## 路线图（未完成）
 
 - [x] **存档/同步互通 P0 修复**：只读对比（[`docs/ANDROID-INTEROP.md`](ANDROID-INTEROP.md)）已完成；
@@ -152,8 +172,7 @@ adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
   - [ ] P1 NDS 双模拟器一致性（按内容 MD5）、DraStic 路径大小写；`romsync.json` 字段保留已完成。
   - [ ] 冲突 `resolve`/vault/journal/queue/`homesync_launch`（0.8 剩余同步特性，P2）。
   - [ ] 双机实测（安卓 ↔ BananaOS 原版，需第二台机器或已配对 RomM/Romhost 服务器）。
-- [ ] 启动器内「退出到原桌面 / 切换默认 HOME」入口：作为 HOME 应用时没有退出项，目前需 adb
-      `cmd package set-home-activity` 或系统「默认应用」设置切回（步骤见 `android/launcher/README.md`）。
+- [x] 启动器内「退出到原桌面 / 切换默认 HOME」入口（2026-12-20：系统页「退出到原桌面」「默认主屏幕」）。
 - [ ] 上游 0.7/0.8 功能按插件回移：随机游戏、Home row 改版、新版刮削页、家长控制、按游戏配置等。
 - [ ] 持续补齐 `GameInfo` 元数据（marquee / developer / publisher / players / esrb），让 Plaza 文库页完整显示。
 - [ ] 发布：整理 release 工作流与安装包。
