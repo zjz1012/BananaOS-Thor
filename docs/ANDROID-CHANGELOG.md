@@ -160,6 +160,9 @@ adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
   轮询同步；点击时调平台打开 Android Wi-Fi 面板/蓝牙设置页，不再出现配置值与系统实际不符的假开关。
 - **下屏恢复**：`HomeActivity.startBottom()` 每次 `onResume` 重新拉起下屏 `BottomActivity`，从原桌面返回后下屏不再停留在
   `launcher3` 的 SecondaryDisplayLauncher。
+- **设置网格「菜单外观 / 模拟器」可选**：Android 隐藏 Nintendo DS 与 休眠与电源 后，这两个子页组漏进了设置首页网格但
+  `gridCount()` 仍按 `tileless()` 排除它们，方向键只能在 4 个磁贴间循环。`settings.cpp` 在 Android 下不再把
+  `Menu look` / `Emulators` 当子页、并把它们排到网格末尾，6 个磁贴都可选中，A 打开各自的页面、B 回到网格对应磁贴。
 - **A/B 键互换**：`ui/src/android_input.cpp` 的 `southConfirm()` 默认视为 south（未设 `BANANA_CONFIRM` 时由南侧键确认、东侧键返回），
   即 Android 的 BUTTON_A 确认、BUTTON_B 返回，与界面底部「A 打开 / B 返回」一致（设 `BANANA_CONFIRM=east` 可切回）。
 - 回归：设置首页/系统页/显示与声音/其他系统/模拟器/关于/Wi-Fi 扫描（系统定位开启时 6 个网络）/蓝牙/家庭服务器/更新页/

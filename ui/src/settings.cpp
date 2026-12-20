@@ -1421,7 +1421,7 @@ namespace banana
 		// The grid's tiles and each page's rows most used first (ORDER, by section and label); what ORDER doesn't name keeps
 		// the order it was added in, after what it does name
 		static const std::vector<std::pair<std::string, std::vector<std::string>>> ORDER = {
-			{ "", { "Nintendo DS", "Other systems", "Display & sound", "Network", "Sleep & power", "System" } },	// the tiles
+			{ "", { "Nintendo DS", "Other systems", "Display & sound", "Network", "Sleep & power", "System", "Menu look", "Emulators" } },	// the tiles
 			{ "Nintendo DS", { "Emulator", "Widescreen", "Buttons", "SuperDrastic", "BananaDS", "Quick resume", "DS language", "DS name", "Thor name" } },
 			{ "Other systems", { "Buttons", "Picture & sound", "Quick resume", "Screen", "Second screen", "Emulators", "Frontend", "RetroAchievements", "Reset RetroArch" } },
 			{ "Display & sound", { "Volume", "Speaker EQ", "Top brightness", "Bottom brightness", "Theme", "Accent colour", "Screensaver", "Shown systems", "Menu sounds", "Screen colours", "Menu look", "Text on accent" } },
@@ -2263,7 +2263,7 @@ namespace banana
 		case Key::RIGHT: return items[sel].kind == Item::ACTION || items[sel].key == "scrape" || items[sel].key == "hs_sync" ? NONE : change(1);
 		case Key::A: if (items[sel].key == "theme") { openThemes(); return MOVED; } return change(1);	// (the gallery)
 		case Key::B:
-			if (const Subpage* s = subpageOf(groups[g]))	// a subpage: back to the row that opened it
+			if (tileless(groups[g])) if (const Subpage* s = subpageOf(groups[g]))	// a subpage: back to the row that opened it
 			{
 				message.clear();
 				for (size_t i = 0; i < items.size(); i++) if (items[i].key == s->key) sel = (int)i;
@@ -2297,7 +2297,14 @@ namespace banana
 	}
 
 	// the sections with no tile on the groups' grid (after the others): Power (Y there) and the subpages (subpages())
-	static bool tileless(const std::string& section) { return section == "Power" || subpageOf(section); }
+	static bool tileless(const std::string& section)
+	{
+#ifdef __ANDROID__
+		// (Android has no Nintendo DS or Sleep & power tiles, so Menu look and Emulators sit on the grid themselves)
+		if (section == "Menu look" || section == "Emulators") return false;
+#endif
+		return section == "Power" || subpageOf(section);
+	}
 	int Settings::gridCount() const
 	{
 		int n = 0;
