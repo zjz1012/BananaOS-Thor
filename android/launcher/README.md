@@ -127,8 +127,9 @@ games started in the emulators installed there. What differs from the Thor's ima
   screen while they run; the others leave it to BottomActivity.
 - **Input.** `retrogame_joypad` (Vendor_484b_Product_1101.kl) and the bottom touchscreen `fts_ts_sec`; the top
   screen's `fts_ts_7411` isn't used by the menu. The pad's buttons are the kernel's gamepad codes (BTN_SOUTH/EAST/
-  NORTH/WEST, TL/TR, SELECT/START, DPAD_*), which `Keys` keeps. Physical A is the right button, BTN_EAST (305):
-  `input.cpp` already maps that as Key::A (Nintendo layout, no BANANA_CONFIRM). D-pad, A/B (Key::A is east), L1/R1
+  NORTH/WEST, TL/TR, SELECT/START, DPAD_*), which `Keys` keeps. On Android `android_input.cpp` defaults to
+  `BANANA_CONFIRM=south` (A and B swapped from the Linux image): the south button (Android's BUTTON_A) confirms and
+  the east button (BUTTON_B) goes back, matching the menu's A 打开 / B 返回 hints. D-pad, A/B, L1/R1
   (shelves), START (Settings), SELECT (Search), and the bottom touch (tap a card, drag the rail, tap 启动) were
   checked with key events and touches.
 - **The Home button is Android's HOME.** The pad sends KEY_HOMEPAGE (172) -> KEYCODE_HOME; gpio-keys has no

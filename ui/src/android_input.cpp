@@ -26,10 +26,12 @@ namespace banana
 		return dir;
 	}
 
+	// (Android: A and B are swapped from BananaOS's own image - the south button (Android's BUTTON_A) confirms and east
+	// goes back, unless BANANA_CONFIRM names the other)
 	static bool southConfirm()
 	{
 		const char* e = getenv("BANANA_CONFIRM");
-		return e && !strcmp(e, "south");
+		return !e || !strcmp(e, "south");
 	}
 
 	Key inputKey(int code)
