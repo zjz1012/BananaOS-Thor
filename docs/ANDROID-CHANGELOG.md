@@ -129,6 +129,20 @@ adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
 - 键盘/手柄映射：`KEYCODE_BUTTON_B` 确认、`KEYCODE_BUTTON_A` 返回、`KEYCODE_BUTTON_START` 设置、`L1`/`R1`
   对应 L/R、`L2`/`R2` 对应 L2/R2。
 
+## 真机审计（2026-12-20）
+
+完整记录见 [`docs/ANDROID-AUDIT.md`](ANDROID-AUDIT.md)：RG DS 真机（sideload debug APK，普通应用方式启动）逐页走查
+设置与子页，并对照 `settings.cpp` / `main.cpp` / `android_platform.cpp` / `Platform.java`。要点：
+
+- 核心功能确认可用：双屏/输入、主页/文库/游戏页、主题、音量（AudioManager 生效）、插件 5 行、模拟器切换
+  （`launch.nds/3ds`）、模拟器存档 8 行、Home server / LinkSave 页面、封面刮削状态、中文界面。
+- 问题：亮度两行不生效（`std::ofstream` 绕过 `__wrap_fopen` 钩子，sideload 也缺 `WRITE_SETTINGS`）；关于页
+  显示“运行于 AYN Thor”（`Platform.java` 硬编码模型名）；Wi-Fi 状态误报“未连接”、扫描 0 个网络（无定位权限，
+  `getNetworkInfo` 被隐去）；蓝牙运行时权限缺失；原版 Linux 专属页（Nintendo DS 磁贴、其他系统除模拟器外的
+  子页、休眠与电源、更新页、屏幕色彩/EQ/菜单音效）在安卓为空转假开关；无退出/切换默认 HOME 入口；中文翻译/
+  标题截断/立即同步状态等 P1 项。
+- 待确认的原版功能调整方案（隐藏 Linux 专属项、新增退出桌面入口、修复项）列在 `ANDROID-AUDIT.md` §4，确认后实施。
+
 ## 路线图（未完成）
 
 - [x] **存档/同步互通 P0 修复**：只读对比（[`docs/ANDROID-INTEROP.md`](ANDROID-INTEROP.md)）已完成；

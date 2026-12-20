@@ -1,0 +1,79 @@
+# BananaLauncher 真机审计（2026-12-20，RG DS / Android 16）
+
+- 设备：RG DS（Anbernic 原厂 Android 16，无 root），debug APK 0.5.3.4（sideload，非平台签名）
+- 方式：无线 adb 起 `HomeActivity`（普通应用方式，未改默认 HOME），手柄键值 + 下屏触摸逐页走查；关键项对照
+  `ui/src/settings.cpp`、`main.cpp`、`android_platform.cpp`、`android_tools.cpp`、`Platform.java` 与 logcat
+- 结论：**核心玩法（主页/文库/主题/模拟器启动/存档/刮削/网络服务/插件）正常**；主要问题集中在「原版 Linux
+  专属设置项在安卓上是空转的假开关」和「sideload 版缺运行时权限导致亮度 / Wi-Fi / 蓝牙部分失效」。
+
+## 1. 真机确认可用
+
+| 功能 | 实测证据 |
+|---|---|
+| 启动 / 双屏 / 输入 | 普通应用方式启动即占上屏（Display 0，HomeActivity）与下屏（Display 2，BottomActivity）；手柄键值（A/B/START/SELECT/方向）与下屏触摸导航正常 |
+| 主页 / 文库 / 游戏页 | 7 个有 ROM 的系统书架、游戏启动/返回、游玩时间、搜索、A-Z 等 |
+| 主题 | Dark / Light / Glass / Plaza（前轮已验证；本轮中文界面 Dark 下渲染正常） |
+| 音量 | 「显示与声音 > 音量」20%→10%：`volume set 10` 工具返回 0，AudioManager `STREAM_MUSIC` streamVolume=2（Max 15），测完已恢复 20% |
+| 插件 | 系统 > 插件 5 行（家庭服务器同步 / 封面 / LinkSave / Syncthing / 文件共享）全部显示“开”，中文正常 |
+| 模拟器切换 | 其他系统 > 模拟器 22 行（NES→RetroArch、GameCube→Dolphin…）；`launch.nds = drastic`、`launch.3ds = citra` 已写入 `settings.conf` |
+| 模拟器存档 | 网络 > 家庭服务器 > 模拟器存档：立即整理存档 + RetroArch 3 / DraStic 8 / melonDS 8 / PPSSPP 7 + AetherSX2 / DuckStation / Azahar 提示行，共 8 行 |
+| Home server 页面 | 12 行齐全（服务器/立即同步/游戏/即时存档/存档槽位/模拟器存档/自动同步/系统/要同步的游戏/选择游戏/检查证书/忘记此服务器） |
+| LinkSave 页面 | 6 行齐全（立即同步/上传/下载/WebDAV 地址/用户名/密码），未设置为“未设置” |
+| 封面刮削 | 系统 > 封面行显示 `155 / 357 已找到`；状态行正常 |
+| 家庭服务器未配对状态 | 网络页显示“家庭服务器 未配对”，服务器行帮助为中文配对说明 |
+| 时区 / 语言行 | 系统页显示 `语言 简体中文`、`时区 UTC`，正常读取 `settings.conf` |
+| 无线 ADB / 设备识别 | 无线调试连接下可正常截图（上 1200×720、下 960×720）与注入按键/触摸 |
+
+## 2. 发现的问题（按优先级）
+
+### P0：功能失效 / 误导
+
+| # | 问题 | 实测 / 原因 | 建议 |
+|---|---|---|---|
+| P0-1 | **上/下屏亮度调节不生效** | 「显示与声音」把上屏 100%→80%：`banana/backlight` 更新为 `800 900`，但 `dumpsys display`（0.7007874）与 `Settings.System.SCREEN_BRIGHTNESS`（179）都不变，logcat 无任何 platform 亮度调用。原因：`settings.cpp` 用 `std::ofstream` 写 `/sys/class/backlight/*/brightness`，只有 `__wrap_fopen` 挂了 `setBrightness` 钩子；libc++ 的 ofstream 走 `open()`，`__wrap_open` 没有亮度处理。且 sideload 版未授予 `WRITE_SETTINGS` 特殊权限、`CONTROL_DISPLAY_BRIGHTNESS` 是系统签名权限，`DisplayManager.setBrightness` 反射调用也会失败 | 修复写入链路（`open` 也走映射+亮度应用，或 settings 直接调 `backlight set` 工具）；sideload 版回退 `Settings.System` 前引导授予「修改系统设置」；下屏无系统权限时提示 |
+| P0-2 | **关于页显示“运行于 AYN Thor”** | 真机实际 RG DS，关于页写 `Banana 0.5.3.4 运行于 AYN Thor`。`Platform.java:53` 把镜像的 `proc/device-tree/model` 硬编码写成 `AYN Thor` | 改为读 `hw.conf` 的 `HW_NAME`（`RG DDS`）或按机型写（RG DS / RG DS Plus） |
+| P0-3 | **Wi-Fi 状态误报“未连接”，网络扫描 0 个** | Wi-Fi 实际已连接 `192.168.2.180`（帮助行显示 `Connected: 192.168.2.180`），但网络子页顶屏和首页状态显示“未连接”；「网络」扫描页显示 0 个网络。原因：`Platform.java` 的 `wifi status` 用 `WifiInfo.getNetworkId()`，无定位权限时被系统隐去为 -1；`ACCESS_FINE_LOCATION` 运行时权限为 `granted=false`，`getScanResults()` 空 | 状态改用 `ConnectivityManager`/已校验网络判断；申请定位权限（sideload 必须）；扫描为空/无权限时给「打开系统 Wi-Fi 设置」入口 |
+| P0-4 | **蓝牙开关/设备页在 sideload 下不可用** | `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` 运行时权限 `granted=false`（targetSdk 35 必须授权）；`Platform.java` 里配对/连接/扫描回退系统蓝牙页，但打开/读取已配对设备可能直接抛 SecurityException 返回失败 | 首次使用时请求蓝牙权限；失败统一回退 `Settings.ACTION_BLUETOOTH_SETTINGS` |
+| P0-5 | **原版 Linux 专属设置大面积空转（假开关）** | 见 §3 清单：改值后没有任何效果，也没有提示 | 按 §4 待确认方案隐藏或改造 |
+
+### P1：体验 / 文案
+
+| # | 问题 | 实测 |
+|---|---|---|
+| P1-1 | **没有「退出到原桌面 / 切换默认 HOME」入口** | 设为 HOME 后无法从菜单内退出（2026-12-17 已遇到，本次仍无入口） |
+| P1-2 | 中文翻译缺口 | 「Display & sound」磁贴与页标题仍是英文（zh-cn.tsv 无此串）；音量/亮度帮助、更新页帮助、重置说明等仍是英文；「立即同步」等个别行中文正常 |
+| P1-3 | 顶屏标题过长被裁切 | 其他系统 > 模拟器：`Nintendo Entertainment System` 显示成 `tendo Entertainment Syste…` |
+| P1-4 | 「家庭服务器 > 立即同步」未配对时显示“完成” | 服务器行显示“未配对”，但立即同步行状态为“完成”，易误解 |
+| P1-5 | QuickSheet（长按 Home 的快捷菜单）在 RG DS 原厂系统不可达 | 无 `banana-hwd`、应用读 `/dev/input` 被 SELinux 拒绝（README 已记录）；菜单仍按 Home 两下回游戏 |
+
+## 3. 原版功能在安卓上不适用的原因（代码 / 实测）
+
+| 设置位置 | 涉及行 | 写入目标 / 依赖 | 安卓实际 |
+|---|---|---|---|
+| Nintendo DS 磁贴（6 行 + SuperDrastic / BananaDS 两个子页） | 按键、快速继续、DS 语言、DS 名称、SuperDrastic、BananaDS | `/data/drastic/config/drastic.cfg`、`/data/bananads/bananads.conf`（Linux 路径，未映射）；`nds-buttons` / `nds-reset` 工具 | 实测改「DS 语言」英语→日语：UI 临时显示日语，`settings.conf` mtime 未变、无 `ds_language` 行、`/storage/emulated/0/bananads` 不存在，改动不落盘、模拟器配置未变；安卓上也没有 SuperDrastic / BananaDS 这两个 App |
+| 其他系统（9 行） | 按键、画面与声音、快速继续、屏幕、第二屏幕、Frontend、RetroAchievements、重置 RetroArch | `/data/retroarch/retroarch.cfg`（未映射）、`ra_btn_*` 由 Linux `run-retroarch` 应用、`ra-reset` 工具 | 安卓 RetroArch 是独立 App，读自己卡上 `RetroArch/` 配置；这些行全部无效 |
+| 休眠与电源（6 行） | Sleep when idle、Dim when idle、Closing the lid、Power off after sleeping、Waking up、LEDs | 由 Linux `bananad` / 内核读取；`led_brightness` 写 sysfs | 安卓无 bananad；息屏、休眠、电源键已由 Android 系统接管；LED 写 sysfs 不可用 |
+| 电源组（Y） | Sleep / Restart / Shut down | Sleep 写 `/run/banana/sleep-now` + `poke("bananad")`；Restart/Shut down → `kill(1, SIGTERM/SIGUSR2)`（main.cpp:3010-3011） | 无 bananad；非 root 应用无法向 init 发信号，且安卓不走 busybox init |
+| 系统 > 更新（4 行 + 更新页） | 更新、测试版本、更新检查、上一版本 | `/usr/libexec/banana/update`（安卓 127 桩） | 实测打开更新页 `update list → 127`（README 的 TODO），点检查 `update check → 127`，顶屏显示“检查未响应。” |
+| 显示与声音 | 屏幕色彩 | DRM gamma 表；安卓不应用（README Stubbed） | 无效 |
+| 显示与声音 | 扬声器均衡器（EQ） | 写 `/run/banana/speaker-eq` 给 ALSA 插件；`sound.cpp` 的 ALSA 后端在安卓未编（无 `BANANA_ALSA`） | 无效 |
+| 显示与声音 | 菜单音效 | `sound.cpp` ALSA 后端 | 无声（菜单静音） |
+| 系统 / NDS 子页 | 重置系统设置 / 重置模拟器设置 / 重置按钮 / 重置 DraStic | 调 `nds-reset` / `ra-reset` 工具（127）或清 Linux 配置 | 部分可清 `settings.conf`，模拟器侧不可用；提示可能误导 |
+
+## 4. 待确认：原版功能调整方案（本轮未改任何代码）
+
+| 编号 | 调整 | 推荐方案 | 备选 |
+|---|---|---|---|
+| A1 | 「Nintendo DS」磁贴 | **Android 上隐藏整个磁贴**（DS 模拟器选择在 其他系统 > 模拟器；DraStic / melonDS 的设置用它自己的 App） | 保留磁贴但只放一个指向「模拟器」页的入口 |
+| A2 | 「其他系统」页 | **只保留「模拟器」**，隐藏 按键 / 画面与声音 / 快速继续 / 屏幕 / 第二屏幕 / Frontend / RetroAchievements / 重置 RetroArch | 保留但全部标注“安卓不适用”；或另做映射到安卓 RetroArch 配置（不推荐，格式/路径不受控） |
+| A3 | 「休眠与电源」磁贴 | **Android 上隐藏整页**（电源由系统处理） | 保留一行说明“使用系统电源键/息屏设置” |
+| A4 | 电源组 Sleep / Restart / Shut down | **Android 上隐藏三项** | 改成跳转系统电源菜单/提示长按电源键；或用 Shizuku 执行 `svc power reboot/shutdown`（可选增强） |
+| A5 | 「系统 > 更新」页 | **Android 上隐藏整页** | 改成 APK 更新：查 GitHub Release 并在浏览器/安装器打开（另做） |
+| A6 | 「显示与声音」中 屏幕色彩 / 扬声器均衡器 / 菜单音效 | **Android 上隐藏三行**（避免假开关） | 菜单音效后续做 AAudio 后端再放出 |
+| A7 | QuickSheet 入口/文案 | 隐藏相关提示；保留现有 HOME 行为 | 用 Shizuku 或无障碍服务做长按 Home 快捷菜单（可选增强） |
+| A8 | **新增**「退出到原桌面 / 切换默认 HOME」入口 | 放在 系统 页（或点击 HOME 时二次进入的电源组旁）：用 `RoleManager` 请求 `ROLE_HOME` 弹系统选择器；另提供「设为默认主屏幕」 | — |
+| A9 | 修复项（不需改变原版语义） | P0-1 亮度链路、P0-2 设备名、P0-3 Wi-Fi 状态/权限、P0-4 蓝牙权限、P1-2 翻译、P1-3 标题、P1-4 立即同步状态 | — |
+| A10 | 可选 Android 专属增强 | 首启权限引导（所有文件访问/修改系统设置/定位/附近设备）；Shizuku 可选增强（重启关机、后台读键做 QuickSheet） | — |
+
+> 注：A1–A7 是「隐藏原版 Linux 专属项」，会在 Android 上改变设置页可见内容；A8/A9 属于 Android 适配与 bug 修复；
+> A10 为新增功能。确认后我再动手。
