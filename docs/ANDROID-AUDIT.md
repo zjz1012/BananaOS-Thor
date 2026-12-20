@@ -133,8 +133,14 @@
 | 本地更新 | 比较 `installed.tsv` 版本与索引版本；更新在用主题后 `themeDirty` → `applySettings(Settings::THEME)` 即时重建 | 伪造 0.9.0 后显示「使用中 · 有可用更新（0.9.0 → 1.0.0）」，A 更新到 1.0.0 并即时应用 |
 | 错误处理 | `storeWhy()` 映射 Java 错误并本地化；`httpBytes` 断连/5xx 重试一次、15 秒无数据判停滞、慢链路最长 5 分钟 | 断网（无效代理）刷新/下载给出中文提示；慢速网络下停滞会报「连接中断了：请重试。」 |
 | 中文 | `zh-cn.tsv` 追加 35 条 | 界面与提示均为中文 |
+| 多源 `mirrors` | `Platform.java` `themeSources/themeDownload`：主源后按序尝试可选 `mirrors`（每主题内绝对 https URL 数组，≤12 个）；4xx（408/429 除外）或整包校验失败换下一个源，停滞/断连/5xx 续传重试一次 | 主源 404 自动切镜像安装成功；真实索引 24/24 项含 `mirrors` |
+| `.part` 断点续传 | 流式写 `banana/themes/.store/dl/<id>.part` + `.painfo`（版本/大小/SHA-256/URL）；`Range` 206 追加、200 重写；15 秒无数据判停滞；大小+SHA-256 校验后才解压；坏包/旧版本包丢弃重下 | 放入 300000/932118 字节半截包后按 A，日志 `resuming at 300000`，校验安装 1.0.1 成功；坏包 `bad partial removed` 后重下成功 |
 
 **限制**
 
-- 商店与下载依赖 `zjz1012.github.io` 可达；设备网络过慢时大主题（约 2.7 MB）可能超时，需重试。
+- 商店与下载依赖 `zjz1012.github.io` 可达；本机 Wi-Fi 到 `github.com` / GitHub Releases 资产地址连接超时（设备
+  curl 25 秒无响应，主机正常），因此当前网络下真实的 GitHub Releases 镜像会报 `no connection`，镜像回退改用可达
+  的 Pages 地址验证；在有 GitHub 访问的网络下按同样的重定向+Range 流程工作（资产地址已实测 302+206）。
 - 主题只下载到卡上 `banana/themes`，不随启动器 APK 内置；清理卡上该目录后需重新刷新与下载。
+- 设备网络过慢时大主题可能超时或停滞，但已下的字节保留在 `.part`，重按 A 或点其他源可从断点续传；索引刷新到新版本
+  后旧版本的半截包会被丢弃（不续传旧版）。

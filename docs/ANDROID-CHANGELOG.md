@@ -198,6 +198,33 @@ adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
   提示「该主题正在使用中：请先选择其他主题。」；无效代理下刷新/下载报「无法连接到主题商店。」「无法下载该主题。」。
   测后已清理 `/sdcard/banana/themes`、恢复 `theme = dark`。
 
+### 主题商店：多源 mirrors 与 .part 断点续传（配合 BananaThemes 上游调整）
+
+上游同步调整：主题包瘦身；备用下载源（GitHub Releases，保留 Pages 原地址）；索引增加可选 `mirrors` 字段
+（每个主题对象内、指向同一个 zip 的绝对 https URL 数组，与 `download` 并列，旧索引无此字段照常工作）；保留历史包，
+使缓存索引/半截下载的旧地址仍可续传。客户端配合（`Platform.java`）：
+
+- **多源下载**：`themeSources()` 按顺序排 `THEME_STORE + download` 与 `mirrors`（最多 12 个，只接受 `https://` 绝对
+  地址，去重）；`themeDownload()` 逐个源尝试，404 等 4xx（408/429 除外）或整包哈希不符直接换下一个源，停滞 / 断连 /
+  5xx 从半截处重试一次；全部失败抛出最后一个错误（`storeWhy()` 原有映射不变）。
+- **`.part` 流式下载与续传**：包先写入 `banana/themes/.store/dl/<id>.part`，旁挂 `<id>.painfo`（id、版本、SHA-256、
+  大小、源 URL 列表）；有 `.part` 时发 `Range: bytes=<have>-`，收到 206 校验 `Content-Range` 后追加、收到 200 则从头
+  重写；读 15 秒无数据判停滞、整次尝试允许慢链路（下限约 8 KB/s，至少 2 分钟、最多 5 分钟）；只有大小与 SHA-256 都
+  对上才解压，成功后删除 `.part/.painfo`；损坏或超长的 `.part` 删除后从当前源重下；索引版本变化时丢弃旧半截包；
+  删除主题时一并清理其半截包。
+- **真机验证**（RG DS，2026-12-20 深夜，设备缓存索引已含上游真实 `mirrors` 24/24、包体已瘦身）：
+  - 主源改成不存在的 `packages/missing-test.zip`：日志 `answered 404` 后自动切到 mirrors 下载并安装成功
+    （`banana-dusk`）；坏 `.part`（满大小、内容为 0）+ 有效主源：日志 `bad partial removed` 后重新下载安装成功
+    （`bl-canvas`）；坏 `.part` + 主源 404 + 可用镜像：三者连续生效并安装成功（`mint-arcade`）。
+  - 续传：手工放入 `bl-plaza-dark.part` 300000 字节（共 932118，1.0.1）与 `.painfo`，界面按 A 后日志
+    `download: resuming at 300000 from …/bl-plaza-dark-1.0.1-16d5742dae29.zip`，剩余 632KB 下载完成、校验通过、
+    安装 1.0.1，`.store/dl` 清空。
+  - 说明：本机所在网络到 `github.com` / `release-assets.githubusercontent.com` 连接 25 秒无响应（设备 curl 超时，
+    主机正常），因此真实 GitHub Releases 镜像在本机报 `no connection`；镜像回退路径用可达的 Pages 地址验证。
+    另实测 GitHub Release 资产地址支持 302 跳转与 `Range`（206）。
+- 测后已清理 `/sdcard/banana/themes`（含 `.store`、`.store/dl`）、`Download` 临时文件，恢复 `theme = dark`、
+  `svc power stayon false`。
+
 ## 路线图（未完成）
 
 - [x] **存档/同步互通 P0 修复**：只读对比（[`docs/ANDROID-INTEROP.md`](ANDROID-INTEROP.md)）已完成；

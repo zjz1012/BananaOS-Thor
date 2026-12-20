@@ -343,7 +343,13 @@ games started in the emulators installed there. What differs from the Thor's ima
   `<id>.json` where the launcher's own theme picker finds it (`banana/themes/.store` keeps the index, the installed
   records and the pages' screenshots). B Back, Y Refresh, A Download / Update / Use, X Remove (twice: confirm; the
   theme in use is refused). An update of the theme in use is applied at once (`themeDirty` -> `applySettings(THEME)`).
-  The download retries once on a dropped connection, gives up on a 15 s stall, and allows a slow link up to 5 min.
+  A theme's optional `mirrors` array (absolute https URLs to the same zip: same size and SHA-256) is tried after
+  its main `download` URL; a source that answers 4xx (not 408/429) or serves wrong bytes is skipped, a stall
+  (15 s without bytes) or dropped connection is retried once from where the file stopped, and the package is
+  streamed into `banana/themes/.store/dl/<id>.part` with a `.painfo` sidecar (version, SHA-256, size, URLs). A resume
+  sends `Range: bytes=<have>-` (206 appends, 200 starts over), survives a dropped connection and an app restart, and
+  a `.part` with another version or a bad hash is discarded and downloaded fresh. Sources can be at most 12; a
+  slow link has room down to about 8 KB/s (2 to 5 minutes per attempt).
 
 - **Core.** main.cpp's Android block: after `android::takeGameBack` (the launcher came back over a game, or the game
   ended) a menu still in UI::LAUNCH ("Starting...") goes to LIBRARY (`setLibrary`): on Android nothing else leaves

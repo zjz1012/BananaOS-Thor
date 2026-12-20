@@ -813,6 +813,139 @@ public final class Platform {
         return s.toString();
     }
 
+    private static String sha256File(File f) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            byte[] buf = new byte[16384];
+            for (int n; (n = in.read(buf)) > 0;) md.update(buf, 0, n);
+        }
+        StringBuilder s = new StringBuilder();
+        for (byte x : md.digest()) s.append(String.format("%02x", x & 0xff));
+        return s.toString();
+    }
+
+    private static String eMsg(Exception e) {
+        return e.getMessage() == null ? "" : e.getMessage();
+    }
+
+    /** the theme's download sources in order: the store's own package URL, then its optional mirrors (absolute https URLs
+     * to the same zip: same size and SHA-256), at most 12 in all */
+    private static java.util.List<String> themeSources(JSONObject item, String dl) {
+        java.util.ArrayList<String> us = new java.util.ArrayList<>();
+        us.add(THEME_STORE + dl);
+        JSONArray mi = item.optJSONArray("mirrors");
+        if (mi != null) for (int i = 0; i < mi.length() && us.size() < 12; i++) {
+            String u = oneLine(mi.optString(i, ""));
+            if (u.length() > 2000 || !u.startsWith("https://") || u.indexOf(' ') >= 0 || u.indexOf('"') >= 0) continue;
+            if (!us.contains(u)) us.add(u);
+        }
+        return us;
+    }
+
+    /** a streaming GET into part at its current length: a 206 appends, anything else rewrites it from the start; returns
+     * once the part holds size bytes (a stall with no bytes for 15 s is "connection lost") */
+    private static void fetchPart(String u, File part, long size, int timeoutMs) throws Exception {
+        long have = part.isFile() ? part.length() : 0;
+        if (have > size) have = 0;
+        HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+        c.setConnectTimeout(timeoutMs);
+        c.setReadTimeout(Math.min(timeoutMs, 15000));
+        c.setRequestProperty("User-Agent", "BananaLauncher");
+        c.setInstanceFollowRedirects(true);
+        if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
+        int code;
+        try { code = c.getResponseCode(); } catch (Exception e) { c.disconnect(); throw new Exception("no connection"); }
+        if (code != 200 && code != 206) { c.disconnect(); throw new Exception("answered " + code); }
+        final boolean append = code == 206 && have > 0;
+        if (append) {
+            String cr = c.getHeaderField("Content-Range");
+            if (cr == null || !cr.startsWith("bytes " + have + "-")) { c.disconnect(); throw new Exception("connection lost"); }
+            Log.i(Core.TAG, "download: resuming at " + have + " from " + u);
+        }
+        File p = part.getParentFile();
+        if (p != null) p.mkdirs();
+        // the whole body: room for a slow link (down to about 8 KB/s, a minute or two, five at most)
+        long end = System.currentTimeMillis() + Math.min(300000L, Math.max(120000L, size / 8L));
+        long written = append ? have : 0;
+        try (InputStream in = c.getInputStream(); java.io.RandomAccessFile raf = new java.io.RandomAccessFile(part, "rw")) {
+            if (!append) raf.setLength(0);
+            raf.seek(written);
+            byte[] buf = new byte[16384];
+            for (int n; (n = in.read(buf)) > 0;) {
+                if (written + n > size) throw new Exception("too big");
+                raf.write(buf, 0, n);
+                written += n;
+                if (written == size) break;
+                if (System.currentTimeMillis() > end) throw new Exception("timed out");
+            }
+            raf.getFD().sync();
+        } catch (Exception e) {
+            String m = eMsg(e);
+            if (!m.equals("too big") && !m.equals("timed out")) throw new Exception("connection lost");
+            throw e;
+        } finally { c.disconnect(); }
+        if (written < size) throw new Exception("connection lost");
+    }
+
+    /** the partial download's sidecar: id, version, SHA-256, size, then its source URLs (null when none) */
+    private static String[] readPainfo(File info) {
+        byte[] b = readBytes(info);
+        if (b == null) return null;
+        java.util.ArrayList<String> ls = new java.util.ArrayList<>();
+        for (String s : new String(b, StandardCharsets.UTF_8).split("\n", -1)) {
+            s = s.trim();
+            if (!s.isEmpty()) ls.add(s);
+        }
+        return ls.size() >= 4 ? ls.toArray(new String[0]) : null;
+    }
+
+    private static void writePainfo(File info, String id, String ver, String sha, long size, java.util.List<String> urls) throws Exception {
+        StringBuilder b = new StringBuilder();
+        b.append(id).append('\n').append(ver).append('\n').append(sha).append('\n').append(size).append('\n');
+        for (String u : urls) b.append(u).append('\n');
+        writeBytes(info, b.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** download the package into part: each source is tried in turn, the first that isn't transient (404, wrong bytes) is
+     * skipped, a stall or a dropped connection is retried once from where the part stopped; the part stays on the card
+     * between tries (and calls) so a resume never starts over while its package is still offered */
+    private static void themeDownload(java.util.List<String> sources, File part, long size, String sha, int timeoutMs) throws Exception {
+        Exception last = null;
+        for (String u : sources) {
+            for (int tries = 0; tries < 2; tries++) {
+                long have = part.isFile() ? part.length() : 0;
+                if (have > size) { part.delete(); have = 0; }
+                if (have == size) {
+                    if (sha256File(part).equals(sha)) return;
+                    part.delete();	// (a bad part: this source starts the package over)
+                    have = 0;
+                    Log.w(Core.TAG, "theme download " + u + ": bad partial removed");
+                }
+                try { fetchPart(u, part, size, timeoutMs); }
+                catch (Exception e) {
+                    last = e;
+                    String m = eMsg(e);
+                    Log.w(Core.TAG, "theme download " + u + " (try " + (tries + 1) + "): " + m);
+                    if (m.equals("too big")) { part.delete(); throw e; }
+                    boolean transientErr = m.equals("connection lost") || m.equals("timed out");
+                    if (m.startsWith("answered ")) {
+                        int code = 0;
+                        try { code = Integer.parseInt(m.substring(9).trim()); } catch (Exception x) { }
+                        transientErr = code >= 500 || code == 408 || code == 429;
+                    }
+                    if (!transientErr) break;	// (another source)
+                    continue;
+                }
+                if (sha256File(part).equals(sha)) return;
+                part.delete();
+                last = new Exception("checksum mismatch");
+                Log.w(Core.TAG, "theme download " + u + ": checksum mismatch");
+                break;
+            }
+        }
+        throw last != null ? last : new Exception("connection lost");
+    }
+
     private static JSONArray storeCatalog() {
         byte[] raw = readBytes(new File(storeDir(), "index.json"));
         if (raw == null) return null;
@@ -921,9 +1054,27 @@ public final class Platform {
         if (!entry.equals(id + ".json") || !ver.matches("\\d+\\.\\d+\\.\\d+") || !dl.matches("packages/[a-z0-9.-]+\\.zip")
             || size <= 0 || size > 68L * 1024 * 1024 || !sha.matches("[0-9a-f]{64}"))
             throw new Exception("bad package info");
-        byte[] pkg = httpBytes(THEME_STORE + dl, size, 30000);
-        if (pkg.length != size) throw new Exception("wrong size");
-        if (!sha256(pkg).equals(sha)) throw new Exception("checksum mismatch");
+        // the package goes to a .part file first (with its sidecar pinning version, SHA-256, size and URLs), so a dropped
+        // download or a restart carries on from where it stopped; an index that moved on to another version drops it
+        java.util.List<String> sources = themeSources(item, dl);
+        File dlDir = new File(storeDir(), "dl");
+        File part = new File(dlDir, id + ".part"), info = new File(dlDir, id + ".painfo");
+        String[] old = part.isFile() ? readPainfo(info) : null;
+        boolean resume = old != null && old[0].equals(id) && old[1].equals(ver) && old[2].equals(sha) && old[3].equals(Long.toString(size));
+        if (resume) {
+            // (the URLs it was coming from first: the package the partial belongs to may have left the index's mirrors)
+            java.util.ArrayList<String> merged = new java.util.ArrayList<>();
+            for (int i = 4; i < old.length && merged.size() < 12; i++)
+                if (old[i].startsWith("https://") && !merged.contains(old[i])) merged.add(old[i]);
+            for (String u : sources) if (merged.size() < 12 && !merged.contains(u)) merged.add(u);
+            sources = merged;
+        } else {
+            part.delete();
+        }
+        writePainfo(info, id, ver, sha, size, sources);
+        themeDownload(sources, part, size, sha, 30000);
+        if (part.length() != size) throw new Exception("wrong size");
+        if (!sha256File(part).equals(sha)) throw new Exception("checksum mismatch");
 
         File dir = themesDir();
         if (!dir.mkdirs() && !dir.isDirectory()) throw new Exception("the card's banana/themes is not there");
@@ -931,7 +1082,7 @@ public final class Platform {
         deleteTree(tmp);
         if (!tmp.mkdirs() && !tmp.isDirectory()) throw new Exception("couldn't write to the card");
         long total = 0; int count = 0;
-        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(pkg))) {
+        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new java.io.BufferedInputStream(new java.io.FileInputStream(part)))) {
             for (java.util.zip.ZipEntry ze; (ze = zis.getNextEntry()) != null;) {
                 String nm = ze.getName();
                 if (nm.endsWith("/")) continue;
@@ -982,6 +1133,7 @@ public final class Platform {
             throw e;
         }
         deleteTree(tmp); deleteTree(trash);
+        part.delete(); info.delete();
         java.util.LinkedHashMap<String, String[]> recs = storeInstalled();
         recs.put(id, new String[] { ver, entry, type, name });
         storeWriteInstalled(recs);
@@ -1000,6 +1152,9 @@ public final class Platform {
         if (!f.exists() && !folder.exists() && r == null) throw new Exception("it isn't installed");
         deleteTree(folder);
         if (f.exists() && !f.delete()) throw new Exception("couldn't delete " + entry);
+        File dlDir = new File(storeDir(), "dl");
+        new File(dlDir, id + ".part").delete();
+        new File(dlDir, id + ".painfo").delete();
         if (r != null) { recs.remove(id); storeWriteInstalled(recs); }
         return ok("OK " + id + "\n");
     }
