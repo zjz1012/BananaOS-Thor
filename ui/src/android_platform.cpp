@@ -185,7 +185,7 @@ namespace banana
 
 		// the tools this layer stands in for; the rest of /usr/libexec/banana is missing on Android (status 127)
 		static const std::set<std::string> TOOLS = {
-			"volume", "backlight", "handheld", "sysstat", "wifi", "bluetooth", "banana-perf", "timezone", "update",
+			"volume", "backlight", "handheld", "sysstat", "wifi", "bluetooth", "banana-perf", "timezone", "update", "themes",
 			// (TODO(android), each answered 127 for now: see android/launcher/README.md, "Stubbed")
 			"steam", "pc-games", "rocknix-options", "nds-reset", "ra-reset", "ssh", "sd2", "boot-log",
 			"saves-flat", "data-layout", "data-link", "tune", "panel-tune", "one-panel", "usb-debug", "sound-server",
@@ -259,6 +259,20 @@ namespace banana
 				// update): the script's .check under banana/updates, in the script's own fields; other verbs of the
 				// package script (list, download, apply, cancel, beta-*) have no Android form
 				if (verb == "check") { int st = 1; out = android::javaCall({ "update", "check" }, &st); return st == 0 ? 0 : 1; }
+				return 2;
+			}
+			if (t == "themes")
+			{
+				// Settings' Theme store on Android (Platform.java's themes): refresh | install <id> | remove <id> |
+				// previews [id]. The store is BananaThemes' static index.json; the answer is "OK ..." or "ERROR ..."
+				if (verb == "refresh" || verb == "install" || verb == "remove" || verb == "previews")
+				{
+					std::vector<std::string> ja{ "themes" };
+					ja.insert(ja.end(), args.begin(), args.end());
+					int st = 1;
+					out = android::javaCall(ja, &st);
+					return st == 0 ? 0 : 1;
+				}
 				return 2;
 			}
 			if (t == "share")

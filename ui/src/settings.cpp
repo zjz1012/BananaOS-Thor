@@ -653,6 +653,12 @@ namespace banana
 				if (kind == Item::INFO) items.back().mirror = key;
 			}
 		};
+#ifdef __ANDROID__
+		// Settings' last tile on Android: the BananaThemes store (the Emulators tile was the same page as Other
+		// systems' Emulators row, which still opens it there like on the other handhelds)
+		add("Theme store", "store", "Browse themes", "Themes from BananaThemes: download them, update them, and remove the ones you don't want.",
+			"", "theme_store", {}, {}, Item::PAGE);
+#endif
 		const char* D = "Display & sound";
 		{
 			// Banana's three, then the themes in banana/themes on the card and the image's examples (theme.h)
@@ -1421,7 +1427,7 @@ namespace banana
 		// The grid's tiles and each page's rows most used first (ORDER, by section and label); what ORDER doesn't name keeps
 		// the order it was added in, after what it does name
 		static const std::vector<std::pair<std::string, std::vector<std::string>>> ORDER = {
-			{ "", { "Nintendo DS", "Other systems", "Display & sound", "Network", "Sleep & power", "System", "Menu look", "Emulators" } },	// the tiles
+			{ "", { "Nintendo DS", "Other systems", "Display & sound", "Network", "Sleep & power", "System", "Menu look", "Theme store" } },	// the tiles
 			{ "Nintendo DS", { "Emulator", "Widescreen", "Buttons", "SuperDrastic", "BananaDS", "Quick resume", "DS language", "DS name", "Thor name" } },
 			{ "Other systems", { "Buttons", "Picture & sound", "Quick resume", "Screen", "Second screen", "Emulators", "Frontend", "RetroAchievements", "Reset RetroArch" } },
 			{ "Display & sound", { "Volume", "Speaker EQ", "Top brightness", "Bottom brightness", "Theme", "Accent colour", "Screensaver", "Shown systems", "Menu sounds", "Screen colours", "Menu look", "Text on accent" } },
@@ -1916,6 +1922,7 @@ namespace banana
 			if (it.key == "developer") { recordEvent("settings", "Developer options"); openSection("Developer options"); return MOVED; }
 #ifdef __ANDROID__
 			if (it.key == "sys_updates") { openUpdates(); return MOVED; }
+			if (it.key == "theme_store") { openStore(); return MOVED; }
 #endif
 			if (it.key == "scrape") { startScrape(); return MOVED; }
 			if (it.key == "colors") { openColors(); return MOVED; }
@@ -2222,6 +2229,7 @@ namespace banana
 		if (page == SETUP) return pressSetup(k);
 		if (page == QUICK) return pressQuick(k);
 		if (page == PCGAMES) return pressPc(k);
+		if (page == THEMESTORE) return pressStore(k);
 		if (page == THEMES) return pressThemes(k);
 		if (page == CREDITS) return pressCredits(k);
 		if (page == PICKGAMES) return pressPickGames(k);
@@ -2300,8 +2308,9 @@ namespace banana
 	static bool tileless(const std::string& section)
 	{
 #ifdef __ANDROID__
-		// (Android has no Nintendo DS or Sleep & power tiles, so Menu look and Emulators sit on the grid themselves)
-		if (section == "Menu look" || section == "Emulators") return false;
+		// (Android has no Nintendo DS or Sleep & power tiles, so Menu look and Theme store sit on the grid themselves;
+		// Emulators is a subpage of Other systems, opened by that system's Emulators row, as on the other handhelds)
+		if (section == "Menu look" || section == "Theme store") return false;
 #endif
 		return section == "Power" || subpageOf(section);
 	}
@@ -2418,6 +2427,7 @@ namespace banana
 		if (page == ARTPICK) return touchArt(cx, cy);
 		if (page == COLORS) return touchColors(cx, cy);
 		if (page == SPEAKEREQ) return touchEq(cx, cy);
+		if (page == THEMESTORE) return touchStore(cx, cy);
 		if (page == THEMES) return touchThemes(cx, cy);
 		if (page == CREDITS) { if (downY >= 418 && downY <= 466 && downX < 320) return pressCredits(Key::B); return NONE; }
 		if (page == PICKGAMES) { if (downY >= 418 && downY <= 466 && downX < 320) return pressPickGames(Key::B); return NONE; }
@@ -3684,6 +3694,7 @@ namespace banana
 		if (page == SETUP) { renderSetup(); return; }
 		if (page == QUICK) { renderQuick(); return; }
 		if (page == PCGAMES) { renderPc(); return; }
+		if (page == THEMESTORE) { renderStore(); return; }
 		if (page == THEMES) { renderThemes(); return; }
 		if (page == CREDITS) { renderCredits(); return; }
 		if (page == PICKGAMES) { renderPickGames(); return; }
@@ -4037,6 +4048,13 @@ namespace banana
 		changed |= btUpdate();
 #ifdef __ANDROID__
 		changed |= radioUpdate();
+		changed |= storeUpdate();
+		if (shotBusy)
+		{
+			std::string so;
+			if (shotJob.take(so)) { shotBusy = false; changed = true; }
+			else if (page == THEMESTORE && now >= shotNext) { shotNext = now + 500; changed = true; }	// (the previews as they come)
+		}
 #endif
 		if (fm && updateFiles(t)) changed = true;	// (a job's progress, its end)
 		if (bs && page == BSHARE && updateBshare(t)) changed = true;
@@ -4146,6 +4164,9 @@ namespace banana
 	int Settings::pageWake(double t) const
 	{
 		if (scanJob.running() || statusJob.running() || artJob.running() || checkJob.running() || volJob.running() || betaJob.running()) return 100;
+#ifdef __ANDROID__
+		if (storeBusy || shotBusy) return 100;	// (the theme store's answer, the previews coming in)
+#endif
 		if (btListJob.running() || btScanJob.running() || btActJob.running()) return 100;
 		if (pickLoading) return 150;	// (Choose games: the server's list as it comes)
 if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download's progress)
@@ -6570,6 +6591,483 @@ if (page == PCGAMES) return std::max(0, (int)(pcPollAt - t) + 1);	// (a download
 		if (thSel != cur) { float aw = faceWidth("A", "Use"); face("A", "Use", 622 - aw, aw); }
 		be->endScreen();
 	}
+
+#ifdef __ANDROID__
+	// ---- the theme store (BananaThemes) --------------------------------------------------------------------------
+	// Platform.java's themes tool keeps the catalog and the records under banana/themes/.store: index.tsv (one theme
+	// a line: id, name, version, type, size, entry, author, palette, preview prefix, description), installed.tsv
+	// (id, version, entry, type, name), the previews in shots/<id>-top.png and -bot.png. A refresh, a download, an
+	// update and a removal run through the tool; the previews come in the background, the picked theme first
+	static std::string storeDirOf(const std::string& data) { return data + "/themes/.store"; }
+	static std::string storeWhy(const std::string& m, int kind)
+	{
+		// the tool's own reasons (Platform.java), said in the menu's words
+		if (m == "no connection") return "No connection: is Wi-Fi connected?";
+		if (m.compare(0, 9, "answered ") == 0) return "The store couldn't be reached.";
+		if (m == "checksum mismatch" || m == "wrong size") return "The download didn't match the store's check.";
+		if (m == "it isn't installed") return "It wasn't installed.";
+		if (m == "timed out") return "The store didn't answer in time.";
+		if (m == "connection lost") return "The connection dropped: try again.";
+		if (m == "no themes in the index") return "The store has no themes.";
+		if (m == "the store list isn't loaded" || m == "not in the store" || m == "bad package info") return "Refresh the store first.";
+		return kind == 2 ? "Couldn't remove the theme." : kind == 1 ? "Couldn't download the theme." : "Couldn't refresh the store.";
+	}
+
+	void Settings::storeLoad()
+	{
+		const int oldSel = stSel;
+		const std::string keep = stSel >= 0 && stSel < (int)storeItems.size() ? storeItems[stSel].id : "";
+		storeItems.clear();
+		storeInstalled.clear();
+		const std::string dir = storeDirOf(data);
+		auto fields = [](const std::string& ln, int n)
+		{
+			std::vector<std::string> v;
+			size_t p = 0;
+			for (int i = 0; i < n - 1; i++)
+			{
+				const size_t t = ln.find('\t', p);
+				if (t == std::string::npos) { v.clear(); return v; }
+				v.push_back(ln.substr(p, t - p));
+				p = t + 1;
+			}
+			v.push_back(ln.substr(p));
+			return v;
+		};
+		{
+			std::ifstream f(dir + "/index.tsv");
+			for (std::string ln; std::getline(f, ln);)
+			{
+				while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+				if (ln.empty()) continue;
+				const auto v = fields(ln, 10);
+				if (v.size() < 10 || v[0].empty()) continue;
+				StoreItem s;
+				s.id = v[0];
+				s.name = v[1].empty() ? v[0] : v[1];
+				s.version = v[2];
+				s.type = v[3] == "layout" ? "layout" : "color";
+				s.size = atoll(v[4].c_str());
+				s.entry = v[5].empty() ? s.id + ".json" : v[5];
+				s.author = v[6];
+				s.palette = v[7];
+				s.preview = v[8];
+				s.description = v[9];
+				storeItems.push_back(s);
+			}
+		}
+		{
+			std::ifstream f(dir + "/installed.tsv");
+			for (std::string ln; std::getline(f, ln);)
+			{
+				while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) ln.pop_back();
+				if (ln.empty()) continue;
+				const auto v = fields(ln, 5);
+				if (v.size() < 5 || v[0].empty()) continue;
+				storeInstalled[v[0]] = { v[1], v[2] };
+			}
+		}
+		const int n = (int)storeItems.size();
+		stSel = 0;
+		if (n)
+		{
+			bool found = false;
+			if (!keep.empty()) for (int i = 0; i < n; i++) if (storeItems[i].id == keep) { stSel = i; found = true; break; }
+			if (!found) stSel = oldSel;
+			stSel = std::max(0, std::min(n - 1, stSel));
+		}
+		stTop = ((stSel / 3) / 2) * 6;
+	}
+
+	bool Settings::storeInUse(const StoreItem& s) const
+	{
+		return getConfValue(data + "/settings.conf", "theme", "dark") == "user:" + s.id;
+	}
+
+	// 0 not installed, 1 installed, 2 update available (a newer version in the store), 3 the theme in use;
+	// an update comes before "in use": the theme being used can be updated too (and the new copy is applied at once)
+	int Settings::storeState(const StoreItem& s) const
+	{
+		if (access((data + "/themes/" + s.entry).c_str(), F_OK) != 0) return 0;
+		const auto it = storeInstalled.find(s.id);
+		const bool upd = it == storeInstalled.end() ? !s.version.empty() : !s.version.empty() && versionCmp(s.version, it->second.first) > 0;
+		if (upd) return 2;	// (a copy with no record: the store's is offered)
+		return storeInUse(s) ? 3 : 1;
+	}
+
+	rnds::TexPtr Settings::storeShot(const StoreItem& s, bool bottom)
+	{
+		const std::string f = storeDirOf(data) + "/shots/" + s.id + (bottom ? "-bot.png" : "-top.png");
+		struct stat st;
+		if (stat(f.c_str(), &st) != 0) return nullptr;
+		const std::string key = f + "|" + std::to_string((long long)st.st_mtime);
+		const auto it = thumbTex.find(key);
+		if (it != thumbTex.end()) return it->second;
+		rnds::Bitmap b = rnds::decodeFile(f);
+		rnds::TexPtr t = b.empty() ? nullptr : be->upload(b, true);
+		if (thumbTex.size() > 64) thumbTex.clear();
+		thumbTex[key] = t;
+		return t;
+	}
+
+	void Settings::storeStart(const std::string& verb, const std::string& id, bool quiet)
+	{
+		if (storeBusy) return;
+		storeVerb = verb; storeTarget = id; storeQuiet = quiet; storeBusy = true;
+		std::string cmd = "'/usr/libexec/banana/themes' " + verb;
+		if (!id.empty()) cmd += " '" + id + "'";
+		cmd += " 2>&1";
+		storeJob.start(cmd, sync);
+		if (sync) storeUpdate();
+	}
+
+	bool Settings::storeUpdate()
+	{
+		if (!storeBusy) return false;
+		std::string out;
+		if (!storeJob.take(out)) return false;
+		storeBusy = false;
+		const std::string verb = storeVerb, id = storeTarget;
+		const bool quiet = storeQuiet;
+		storeVerb.clear(); storeTarget.clear();
+		std::string line;
+		{
+			std::istringstream in(out);
+			while (std::getline(in, line))
+			{
+				while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+				if (!line.empty()) break;
+			}
+		}
+		const bool ok = line.compare(0, 2, "OK") == 0;
+		const std::string rest = ok ? trim(line.substr(2)) : line.compare(0, 6, "ERROR ") == 0 ? trim(line.substr(6)) : line;
+		if (!ok) fprintf(stderr, "banana-ui: theme store %s %s: %s\n", verb.c_str(), id.c_str(), line.c_str());
+		if (verb == "refresh")
+		{
+			const bool had = !storeItems.empty();
+			storeLoad();
+			if (ok)
+			{
+				if (!quiet) { storeErr = false; storeMsg = "Store refreshed"; }
+				else storeMsg.clear();
+				storeShots();
+			}
+			else if (!quiet || !had) { storeErr = true; storeMsg = storeWhy(rest, 0); }
+			else storeMsg.clear();
+		}
+		else if (verb == "install")
+		{
+			const bool existed = storeHad;
+			storeLoad();
+			std::string name = id;
+			for (auto& s : storeItems) if (s.id == id) name = s.name;
+			if (ok)
+			{
+				storeErr = false; storeMsg = std::string(existed ? "Updated " : "Installed ") + name;
+				// the theme in use was updated: its new colours and files are applied now (the host rebuilds the menu)
+				const std::string t = "user:" + id;
+				if (getConfValue(data + "/settings.conf", "theme", "dark") == t)
+				{
+					themeAccent(t);
+					setVariant(t);
+					for (auto& x : items) if (x.key == "accent") load(x);
+					themeDirty = true;
+				}
+			}
+			else { storeErr = true; storeMsg = storeWhy(rest, 1); }
+		}
+		else if (verb == "remove")
+		{
+			storeLoad();
+			std::string name = id;
+			for (auto& s : storeItems) if (s.id == id) name = s.name;
+			if (ok) { storeErr = false; storeMsg = "Removed " + name; }
+			else { storeErr = true; storeMsg = storeWhy(rest, 2); }
+		}
+		return true;
+	}
+
+	void Settings::storeShots()
+	{
+		if (shotBusy || storeItems.empty()) return;
+		if (stSel < 0 || stSel >= (int)storeItems.size()) return;
+		const std::string dir = storeDirOf(data);
+		bool missing = false;
+		for (auto& s : storeItems)
+		{
+			if (s.preview.empty()) continue;
+			if (access((dir + "/shots/" + s.id + "-top.png").c_str(), F_OK) != 0 || access((dir + "/shots/" + s.id + "-bot.png").c_str(), F_OK) != 0)
+			{
+				missing = true;
+				break;
+			}
+		}
+		if (!missing) return;
+		const std::string id = storeItems[stSel].id;
+		{ std::ofstream f(dir + "/priority"); f << id << "\n"; }
+		shotBusy = true;
+		shotNext = now + 500;
+		shotJob.start("'/usr/libexec/banana/themes' previews '" + id + "' 2>&1", sync);
+		if (sync) { std::string o; if (shotJob.take(o)) shotBusy = false; }
+	}
+
+	void Settings::storePicked()
+	{
+		storeArm.clear();
+		if (!storeBusy) { storeMsg.clear(); storeErr = false; }
+		if (storeItems.empty()) return;
+		stSel = std::max(0, std::min((int)storeItems.size() - 1, stSel));
+		stTop = ((stSel / 3) / 2) * 6;
+		// the previews being fetched: the next one the picked theme (the tool reads the file at every picture)
+		if (shotBusy) { std::ofstream f(storeDirOf(data) + "/priority"); f << storeItems[stSel].id << "\n"; }
+		storeShots();
+	}
+
+	Settings::Result Settings::storeUse(const std::string& id)
+	{
+		const std::string v = "user:" + id;
+		for (auto& it : items)
+			if (it.key == "theme")
+			{
+				load(it);
+				int at = -1;
+				for (size_t i = 0; i < it.values.size(); i++) if (it.values[i] == v) at = (int)i;
+				if (at < 0) { storeErr = true; storeMsg = "Couldn't use this theme."; return MOVED; }
+				if (it.at == at) return NONE;
+				it.at = at;
+				save(it);
+				themeAccent(it.values[at]);
+				setVariant(it.values[at]);
+				for (auto& x : items) if (x.key == "accent") load(x);
+				storeErr = false; storeMsg.clear();
+				return THEME;
+			}
+		return NONE;
+	}
+
+	void Settings::openStore()
+	{
+		page = THEMESTORE;
+		stSel = 0; stTop = 0;
+		storeArm.clear(); storeMsg.clear(); storeErr = false;
+		storeLoad();
+		message.clear();
+		const std::string cur = getConfValue(data + "/settings.conf", "theme", "dark");
+		if (cur.compare(0, 5, "user:") == 0)
+			for (size_t i = 0; i < storeItems.size(); i++)
+				if (storeItems[i].id == cur.substr(5)) { stSel = (int)i; stTop = ((stSel / 3) / 2) * 6; break; }
+		if (storeItems.empty())
+		{
+			storeMsg = "Checking the theme store...";
+			storeStart("refresh", "", true);
+		}
+		else storeShots();
+	}
+
+	std::vector<Settings::Chip> Settings::storeChips()
+	{
+		std::vector<Chip> cs;
+		cs.push_back({ Key::B, "B", "Back", false });
+		if (!storeBusy) cs.push_back({ Key::Y, "Y", "Refresh", false });
+		if (!storeBusy && !storeItems.empty() && stSel >= 0 && stSel < (int)storeItems.size())
+		{
+			const StoreItem& s = storeItems[stSel];
+			const int st = storeState(s);
+			const std::string act = st == 0 ? "Download" : st == 2 ? "Update" : st == 1 ? "Use" : "";
+			if (!act.empty()) cs.push_back({ Key::A, "A", act, true });	// (rightmost: the main one)
+			if (st > 0) cs.push_back({ Key::X, "X", storeArm == s.id ? "Confirm" : "Remove", true });
+		}
+		return cs;
+	}
+
+	Settings::Result Settings::pressStore(Key k)
+	{
+		if (k == Key::START) { page = LIST; mOpen = false; return CLOSED; }
+		if (k == Key::B) { page = LIST; storeArm.clear(); return MOVED; }
+		const int n = (int)storeItems.size();
+		if (!n)
+		{
+			if (k == Key::Y && !storeBusy)
+			{
+				storeErr = false; storeMsg = "Checking the theme store...";
+				storeStart("refresh");
+				return MOVED;
+			}
+			return NONE;
+		}
+		switch (k)
+		{
+		case Key::LEFT: case Key::RIGHT:
+			stSel = (stSel + (k == Key::LEFT ? n - 1 : 1)) % n;
+			storePicked();
+			return MOVED;
+		case Key::UP:
+			if (stSel < 3) return NONE;
+			stSel -= 3;
+			storePicked();
+			return MOVED;
+		case Key::DOWN:
+			if (stSel + 3 < n) { stSel += 3; storePicked(); return MOVED; }
+			if (stSel / 3 < (n - 1) / 3) { stSel = n - 1; storePicked(); return MOVED; }
+			return NONE;
+		case Key::Y:
+			if (storeBusy) return NONE;
+			storeErr = false; storeMsg = "Refreshing the theme store...";
+			storeStart("refresh");
+			return MOVED;
+		case Key::A:
+		{
+			if (storeBusy) return NONE;
+			const StoreItem& s = storeItems[stSel];
+			const int st = storeState(s);
+			if (st == 3) return NONE;	// (already in use)
+			storeHad = st != 0;			// (before the tool writes the new copy: Updated or Installed)
+			if (st == 0) { storeArm.clear(); storeErr = false; storeMsg = "Downloading " + s.name + "..."; storeStart("install", s.id); return MOVED; }
+			if (st == 2) { storeArm.clear(); storeErr = false; storeMsg = "Updating " + s.name + "..."; storeStart("install", s.id); return MOVED; }
+			return storeUse(s.id);
+		}
+		case Key::X:
+		{
+			if (storeBusy) return NONE;
+			const StoreItem& s = storeItems[stSel];
+			const int st = storeState(s);
+			if (st == 0) return NONE;
+			if (storeInUse(s)) { storeArm.clear(); storeErr = true; storeMsg = "It's in use: choose another theme first."; return MOVED; }
+			if (storeArm != s.id) { storeArm = s.id; storeErr = false; storeMsg = "Press X again to remove " + s.name + "."; return MOVED; }
+			storeArm.clear(); storeErr = false; storeMsg = "Removing " + s.name + "...";
+			storeStart("remove", s.id);
+			return MOVED;
+		}
+		default: return NONE;
+		}
+	}
+
+	Settings::Result Settings::touchStore(float cx, float cy)
+	{
+		if (downY >= 418 && downY <= 466)
+		{
+			const Key k = chipAt(storeChips(), downX);
+			return k == Key::NONE ? NONE : pressStore(k);
+		}
+		for (int i = stTop; i < stTop + 6 && i < (int)storeItems.size(); i++)
+		{
+			const float x = 18 + (i % 3) * 204, y = 82 + ((i - stTop) / 3) * 166;
+			if (cx < x || cx > x + 196 || cy < y || cy > y + 158) continue;
+			if (i != stSel) { stSel = i; storePicked(); return MOVED; }
+			return pressStore(Key::A);
+		}
+		return NONE;
+	}
+
+	void Settings::renderStore()
+	{
+		SPal p = pal(light);
+		const int n = (int)storeItems.size();
+		const StoreItem* s = n ? &storeItems[std::max(0, std::min(n - 1, stSel))] : nullptr;
+		// the theme's colours, on the card's picture until its own screenshots come (their palette, as "rrggbb,rrggbb")
+		auto swatches = [&](const std::string& pal, float x, float y, float w, float h)
+		{
+			std::vector<Color> cs;
+			for (size_t i = 0; i <= pal.size();)
+			{
+				const size_t c = pal.find(',', i);
+				const std::string hx = pal.substr(i, c == std::string::npos ? std::string::npos : c - i);
+				if (hx.size() == 6)
+				{
+					bool good = true;
+					unsigned v = 0;
+					for (char ch : hx)
+					{
+						if (!isxdigit((unsigned char)ch)) { good = false; break; }
+						v = v * 16 + (unsigned)(isdigit((unsigned char)ch) ? ch - '0' : tolower(ch) - 'a' + 10);
+					}
+					if (good) cs.push_back(Color::hex(v));
+				}
+				if (c == std::string::npos) break;
+				i = c + 1;
+			}
+			const float x0 = std::round(X(x)), y0 = std::round(X(y)), x1 = std::round(X(x + w)), y1 = std::round(X(y + h));
+			if (cs.empty()) { be->fill(x0, y0, x1 - x0, y1 - y0, p.line); return; }
+			for (size_t i = 0; i < cs.size(); i++)
+			{
+				const float a = std::round(x0 + (x1 - x0) * (float)i / cs.size()), b = std::round(x0 + (x1 - x0) * (float)(i + 1) / cs.size());
+				be->fill(a, y0, b - a, y1 - y0, cs[i]);
+			}
+		};
+
+		be->beginScreen(0);
+		box("screen", false, 0, 0, 640, 480);
+		box("hero", false, 18, 20, 604, 436);
+		icon("store", 50, 56, 3);
+		text("Theme store", true, 17, 170, 62, p.muted, true, 1.4f);
+		if (s)
+		{
+			text(fit(s->name, true, 30, 420), true, 30, 170, 88, p.ink);
+			std::string meta = lang::tr(s->type == "layout" ? "Layout theme" : "Colour theme");	// (the rest: numbers and a name)
+			if (!s->version.empty()) meta += " · " + s->version;
+			if (!s->author.empty()) meta += " · " + s->author;
+			text(fit(meta, false, 18, 420), false, 18, 170, 126, p.muted);
+			const int stt = storeState(*s);
+			std::string stat;
+			Color stc = p.muted;
+			if (stt == 3) { stat = "In use"; stc = p.accent; }
+			else if (stt == 2)
+			{
+				const auto it = storeInstalled.find(s->id);
+				const bool old = it != storeInstalled.end() && !it->second.first.empty() && !s->version.empty();
+				const std::string inUse = storeInUse(*s) ? "In use · " : "";
+				stat = inUse + (old ? "Update available (" + it->second.first + " to " + s->version + ")" : std::string("Update available"));
+				stc = p.accent;
+			}
+			else if (stt == 1) stat = "Installed";
+			else stat = "Not installed";
+			text(fit(stat, true, 19, 420), true, 19, 170, 150, stc);
+			// its two screens, as its home looks; the palette until the store's screenshots come
+			for (int b = 0; b < 2; b++)
+			{
+				const float x = 44 + b * 284, y = 186, w = 268, h = 201;
+				be->fill(std::round(X(x - 2)), std::round(X(y - 2)), std::round(X(w + 4)), std::round(X(h + 4)), p.line);
+				if (rnds::TexPtr t = storeShot(*s, b == 1)) be->draw(t, std::round(X(x)), std::round(X(y)), std::round(X(w)), std::round(X(h)), Color(1, 1, 1, 1));
+				else swatches(s->palette, x, y, w, h);
+			}
+			const std::string line = !storeMsg.empty() ? storeMsg : s->description;
+			if (!line.empty()) wrapped(line, 16, 50, 398, 540, 2, !storeMsg.empty() ? p.accent : p.muted);
+		}
+		else
+		{
+			text("No themes yet", true, 26, 170, 96, p.ink);
+			if (!storeMsg.empty()) wrapped(storeMsg, 18, 50, 170, 540, 4, p.accent);
+		}
+		be->endScreen();
+
+		be->beginScreen(1);
+		box("screen", false, 0, 0, 640, 480);
+		for (int i = stTop; i < stTop + 6 && i < n; i++)
+		{
+			const bool on = i == stSel;
+			const float x = 18 + (i % 3) * 204, y = 82 + ((i - stTop) / 3) * 166;
+			box(on ? "pick" : "slot", on, x, y, 196, 158);
+			const float tx = x + 18, ty = y + 7, tw = 160, th = 104;
+			be->fill(std::round(X(tx - 1)), std::round(X(ty - 1)), std::round(X(tw + 2)), std::round(X(th + 2)), p.line);
+			if (rnds::TexPtr t = storeShot(storeItems[i], false)) be->draw(t, std::round(X(tx)), std::round(X(ty)), std::round(X(tw)), std::round(X(th)), Color(1, 1, 1, 1));
+			else swatches(storeItems[i].palette, tx, ty, tw, th);
+			text(fit(storeItems[i].name, true, 16, 176), true, 16, x + 10, y + 114, on ? p.onPick : p.ink);
+			const int stt = storeState(storeItems[i]);
+			const char* tag = stt == 3 ? "In use" : stt == 2 ? "Update available" : stt == 1 ? "Installed" : "Not installed";
+			text(fit(tag, false, 13, 176), false, 13, x + 10, y + 135, stt == 3 || stt == 2 ? (on ? p.onPickAccent : p.accent) : (on ? p.onPickAccent : p.muted));
+		}
+		box("bubble", false, 18, 14, 604, 54);
+		text("Theme store", true, 22, 38, 28, p.ink);
+		if (n)
+		{
+			const std::string count = std::to_string(std::max(0, std::min(n - 1, stSel)) + 1) + " / " + std::to_string(n);
+			const float cw = text(count, true, 17, 0, 0, p.muted, false, 0, true);
+			text(count, true, 17, 602 - cw, 31, p.muted);
+		}
+		drawChips(storeChips());
+		be->endScreen();
+	}
+#endif
 
 	// ---- the language list ---------------------------------------------------------------------------------------
 	void Settings::loadCjkFont()

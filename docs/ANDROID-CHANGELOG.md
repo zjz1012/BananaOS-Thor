@@ -168,6 +168,36 @@ adb install -r android/launcher/build/outputs/apk/debug/BananaLauncher-debug.apk
 - 回归：设置首页/系统页/显示与声音/其他系统/模拟器/关于/Wi-Fi 扫描（系统定位开启时 6 个网络）/蓝牙/家庭服务器/更新页/
   权限引导/退出原桌面并返回 全部通过；测后已恢复 `/sdcard/banana/backlight`（700 700）、上屏亮度 179、系统定位关闭。
 
+## 2026-12-20 主题商店（BananaThemes，替换设置首页「模拟器」磁贴）
+
+按确认：设置首页网格最后一个磁贴（原「模拟器」）改成「主题商店」，接入 `zjz1012/BananaThemes`
+（GitHub Pages：`https://zjz1012.github.io/BananaThemes/`），支持在线浏览、下载、本地更新、删除管理。
+
+- **入口**：`settings.cpp` 在 Android 构建新增 `Theme store` 分组项（`PAGE` → `openStore()`），`ORDER[""]` 末项改为
+  `Theme store`（`Emulators` 仍是「其他系统」子页，经 `ra_cores` 行打开，页面本身未删）。
+- **平台层**：`Platform.java` 新增 `themes` 工具（`refresh` / `install <id>` / `remove <id>` / `previews [id]`），
+  `android_platform.cpp` 把 `/usr/libexec/banana/themes` 路由到它。索引校验 `schema_version == 1`、id/版本/下载路径/
+  大小/SHA-256 格式，写 `.store/index.json`、`.store/index.tsv`；安装下载后校验长度与 SHA-256，解压到临时目录
+  （拒绝绝对路径 / `..` / `\` / `:`，只接受 `<entry>` 或 `<id>/…`，≤4000 文件、≤68 MiB，必须含 `tmp/<entry>`），
+  旧文件移到 `.store/old-<id>/` 后替换，失败回滚；`.store/installed.tsv` 记录 `id/version/entry/type/name`。
+  删除只接受 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`；`previews` 后台抓取各主题两屏截图到 `.store/shots/`（`priority`
+  文件指定当前选中项优先）。
+- **界面**（`settings.cpp` `renderStore` / `pressStore` / `touchStore`）：上屏 hero 显示名称、类型（布局主题 / 配色主题）、
+  版本、作者、状态（未安装 / 已安装 / 有可用更新 / 使用中 / 使用中 · 有可用更新（旧 → 新））、两屏预览（截图到达前用
+  palette 色条代替）和说明或消息；下屏 3×2 卡片带预览图、名称、状态标签与 `n / 24` 计数。操作：B 返回、Y 刷新、
+  A 下载 / 更新 / 使用、X 移除（按两次确认；正在使用的主题拒绝删除）。更新在用主题后立即重新应用
+  （`themeDirty` → `main.cpp` `applySettings(Settings::THEME)`），无需重启。
+- **下载健壮性**：`httpBytes` 对连接中断 / 5xx 重试一次，`too big`、非 5xx 应答与超时不重试；单次读取 15 秒无数据判定
+  停滞（`connection lost`），整体允许慢速链路（下限约 8 KB/s，至少 2 分钟、最多 5 分钟，`timed out`）。
+- **文案**：`zh-cn.tsv` 追加 35 条主题商店译文（含类型、状态、操作与错误提示）；类型行的动态后缀用
+  `lang::tr("Layout theme"/"Colour theme")` 后拼接。
+- **真机验证**：设置网格 6 磁贴（主题商店在右下）；冷启动进店自动刷新 24 项、预览图逐步到达；下载安装
+  `banana-dusk`（配色）、`bl-classic` / `bl-canvas` / `bl-hillside`（布局）、`bl-glass-dark`（2.7 MB）成功；
+  A 使用后 `theme = user:<id>` 且界面即时变色 / 换布局，设置 → 显示与声音 → 主题列表同步出现；伪造旧版本刷新后
+  显示「使用中 · 有可用更新（0.9.0 → 1.0.0）」、A 更新恢复 1.0.0 并即时重建菜单；X 两次确认移除、在用主题被拦截并
+  提示「该主题正在使用中：请先选择其他主题。」；无效代理下刷新/下载报「无法连接到主题商店。」「无法下载该主题。」。
+  测后已清理 `/sdcard/banana/themes`、恢复 `theme = dark`。
+
 ## 路线图（未完成）
 
 - [x] **存档/同步互通 P0 修复**：只读对比（[`docs/ANDROID-INTEROP.md`](ANDROID-INTEROP.md)）已完成；

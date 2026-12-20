@@ -336,6 +336,15 @@ games started in the emulators installed there. What differs from the Thor's ima
     throws `FileUriExposedException` otherwise). Yaba Sanshiro 2's `FileNameUri` and Dolphin MMJR2's `AutoStartFile`
     are content URIs (both open them through `ContentResolver`); Citra MMJ's `GamePath` and ARMSX3's `path` are
     plain paths; DuckStation's `bootPath` is a content URI.
+- **Theme store** (Settings' last tile, `ui/src/settings.cpp` page `THEMESTORE` + `Platform.java` `themes`): replaces
+  the Emulators tile on Android (the Emulators page itself stays under Other systems). It reads BananaThemes'
+  GitHub Pages store (`https://zjz1012.github.io/BananaThemes/index.json`, schema 1) and downloads a theme's zip
+  (`packages/<id>-<ver>-<sha>.zip`, length and SHA-256 checked) into `banana/themes`, unpacked beside its
+  `<id>.json` where the launcher's own theme picker finds it (`banana/themes/.store` keeps the index, the installed
+  records and the pages' screenshots). B Back, Y Refresh, A Download / Update / Use, X Remove (twice: confirm; the
+  theme in use is refused). An update of the theme in use is applied at once (`themeDirty` -> `applySettings(THEME)`).
+  The download retries once on a dropped connection, gives up on a 15 s stall, and allows a slow link up to 5 min.
+
 - **Core.** main.cpp's Android block: after `android::takeGameBack` (the launcher came back over a game, or the game
   ended) a menu still in UI::LAUNCH ("Starting...") goes to LIBRARY (`setLibrary`): on Android nothing else leaves
   the launch view, unlike Linux where the game's own loop ends. Same when `android::runGame` returns false.

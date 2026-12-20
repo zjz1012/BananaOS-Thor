@@ -120,3 +120,21 @@
 - Wi-Fi 扫描依赖系统定位开关（权限引导已提示）；系统定位关闭时列表显示 0 个网络。
 - `banana-hwd`/`/sys/class/backlight` 不可读：亮度走 `DisplayManager`（被拒）→ 上屏 Settings、下屏窗口属性；`F + 音量`
   的全局调光仍由核心按 `banana/backlight` 文件驱动。
+
+## 5. 主题商店（2026-12-20 追加）
+
+原「模拟器」磁贴与第一个磁贴「其他系统」（已含模拟器行）功能重叠，确认改为主题商店并接入 `zjz1012/BananaThemes`。
+
+| 能力 | 实现 | 真机验证 |
+|---|---|---|
+| 入口 | `settings.cpp` Android 组新增 `Theme store`（`PAGE` → `openStore()`），`ORDER[""]` 末项；`Emulators` 子页保留 | 设置首页 6 磁贴：其他系统 / 显示与声音 / 网络 / 系统 / 菜单外观 / 主题商店 |
+| 商店索引、下载、删除、预览图 | `Platform.java` `themes`（`refresh` / `install` / `remove` / `previews`）+ `android_platform.cpp` 工具路由；数据在 `banana/themes/.store/` | 刷新得 24 项；安装 `banana-dusk`、`bl-classic`、`bl-canvas`、`bl-hillside`、`bl-glass-dark`；X 两次确认删除；在用主题拒绝删除 |
+| 卡片浏览与操作 | `settings.cpp` `renderStore` / `pressStore` / `touchStore` / `storeChips`；B 返回、Y 刷新、A 下载·更新·使用、X 移除 | 触摸与按键均可；上屏 hero 显示类型/版本/作者/状态/两屏预览，下屏 3×2 卡片带状态标签 |
+| 本地更新 | 比较 `installed.tsv` 版本与索引版本；更新在用主题后 `themeDirty` → `applySettings(Settings::THEME)` 即时重建 | 伪造 0.9.0 后显示「使用中 · 有可用更新（0.9.0 → 1.0.0）」，A 更新到 1.0.0 并即时应用 |
+| 错误处理 | `storeWhy()` 映射 Java 错误并本地化；`httpBytes` 断连/5xx 重试一次、15 秒无数据判停滞、慢链路最长 5 分钟 | 断网（无效代理）刷新/下载给出中文提示；慢速网络下停滞会报「连接中断了：请重试。」 |
+| 中文 | `zh-cn.tsv` 追加 35 条 | 界面与提示均为中文 |
+
+**限制**
+
+- 商店与下载依赖 `zjz1012.github.io` 可达；设备网络过慢时大主题（约 2.7 MB）可能超时，需重试。
+- 主题只下载到卡上 `banana/themes`，不随启动器 APK 内置；清理卡上该目录后需重新刷新与下载。

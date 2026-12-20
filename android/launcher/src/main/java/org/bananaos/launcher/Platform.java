@@ -155,6 +155,7 @@ public final class Platform {
                 case "home": return home(a);
                 case "permissions": return permissions(a);
                 case "update": return update(a);
+                case "themes": return themes(a);
             }
             return "127\n";
         } catch (Exception e) {
@@ -689,6 +690,356 @@ public final class Platform {
         b.append("channel=github\n");
         Core.write(chk, b.toString());
         return ok("");
+    }
+
+    // ---- theme store: Settings' Theme store tile on Android; the catalog is zjz1012/BananaThemes' index.json, the
+    // packages checked (size, SHA-256) and unpacked into banana/themes on the card, the store's own records in
+    // banana/themes/.store (index.json, index.tsv for the core, installed.tsv, the previews in shots/) ----
+    private static final String THEME_STORE = "https://zjz1012.github.io/BananaThemes/";
+
+    private static File themesDir() { return new File(Core.data, "themes"); }
+
+    private static File storeDir() {
+        File d = new File(themesDir(), ".store");
+        if (!d.isDirectory()) d.mkdirs();
+        return d;
+    }
+
+    private static String oneLine(String s) {
+        return s == null ? "" : s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim();
+    }
+
+    private static byte[] readBytes(File f) {
+        if (!f.isFile()) return null;
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            for (int n; (n = in.read(buf)) > 0;) b.write(buf, 0, n);
+            return b.toByteArray();
+        } catch (Exception e) { return null; }
+    }
+
+    private static void writeBytes(File f, byte[] b) throws Exception {
+        File p = f.getParentFile();
+        if (p != null) p.mkdirs();
+        File t = new File(f.getPath() + ".tmp");
+        try (java.io.FileOutputStream o = new java.io.FileOutputStream(t)) { o.write(b); }
+        if (!t.renameTo(f)) {
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { o.write(b); }
+            t.delete();
+        }
+    }
+
+    private static void deleteTree(File f) {
+        if (f == null || !f.exists()) return;
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        f.delete();
+    }
+
+    private static boolean moveFile(File from, File to) {
+        File p = to.getParentFile();
+        if (p != null) p.mkdirs();
+        if (from.renameTo(to)) return true;
+        // (another mount, or a filesystem that won't rename: copy then remove)
+        try {
+            if (from.isDirectory()) {
+                if (!to.mkdirs() && !to.isDirectory()) return false;
+                File[] kids = from.listFiles();
+                if (kids != null) for (File k : kids) if (!moveFile(k, new File(to, k.getName()))) return false;
+                return from.delete();
+            }
+            try (InputStream in = new java.io.FileInputStream(from); java.io.FileOutputStream o = new java.io.FileOutputStream(to)) {
+                byte[] buf = new byte[16384];
+                for (int n; (n = in.read(buf)) > 0;) o.write(buf, 0, n);
+            }
+            return from.delete();
+        } catch (Exception e) { Log.w(Core.TAG, "themes: move " + from, e); return false; }
+    }
+
+    /** an HTTP GET into memory, at most limit bytes ("no connection" when the host can't be reached, "answered <code>" otherwise) */
+    private static byte[] httpBytes(String u, long limit, int timeoutMs) throws Exception {
+        // (a dropped connection is tried once more; too big / an answer that won't change are final)
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try { return httpBytesOnce(u, limit, timeoutMs); }
+            catch (Exception e) {
+                last = e;
+                String m = e.getMessage() == null ? "" : e.getMessage();
+                Log.w(Core.TAG, "http " + u + " (try " + (attempt + 1) + "): " + m);
+                if (m.equals("too big") || m.equals("timed out")) throw e;
+                if (m.startsWith("answered ")) {
+                    int code = 0;
+                    try { code = Integer.parseInt(m.substring(9).trim()); } catch (Exception x) { }
+                    if (code < 500) throw e;	// (a 5xx may pass; anything else won't)
+                }
+            }
+        }
+        throw last == null ? new Exception("no connection") : last;
+    }
+
+    private static byte[] httpBytesOnce(String u, long limit, int timeoutMs) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+        c.setConnectTimeout(timeoutMs);
+        c.setReadTimeout(Math.min(timeoutMs, 15000));	// (no bytes for this long: the connection stalled)
+        c.setRequestProperty("User-Agent", "BananaLauncher");
+        c.setInstanceFollowRedirects(true);
+        int code;
+        try { code = c.getResponseCode(); } catch (Exception e) { c.disconnect(); throw new Exception("no connection"); }
+        if (code < 200 || code >= 300) { c.disconnect(); throw new Exception("answered " + code); }
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        // the whole body: room for a slow link (down to about 8 KB/s, a minute or two, five at most)
+        long end = System.currentTimeMillis() + Math.min(300000L, Math.max(120000L, limit / 8L));
+        try (InputStream in = c.getInputStream()) {
+            byte[] buf = new byte[16384];
+            for (int n; (n = in.read(buf)) > 0;) {
+                if (b.size() + n > limit) throw new Exception("too big");
+                if (System.currentTimeMillis() > end) throw new Exception("timed out");
+                b.write(buf, 0, n);
+            }
+            if (b.size() == 0) throw new Exception("connection lost");
+        } catch (Exception e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (!m.equals("too big") && !m.equals("timed out")) throw new Exception("connection lost");
+            throw e;
+        } finally { c.disconnect(); }
+        return b.toByteArray();
+    }
+
+    private static String sha256(byte[] b) throws Exception {
+        byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(b);
+        StringBuilder s = new StringBuilder();
+        for (byte x : d) s.append(String.format("%02x", x & 0xff));
+        return s.toString();
+    }
+
+    private static JSONArray storeCatalog() {
+        byte[] raw = readBytes(new File(storeDir(), "index.json"));
+        if (raw == null) return null;
+        try { return new JSONObject(new String(raw, StandardCharsets.UTF_8)).optJSONArray("themes"); }
+        catch (Exception e) { return null; }
+    }
+
+    /** the installed themes' records: id -> { version, entry, type, name } (installed.tsv, in that order) */
+    private static java.util.LinkedHashMap<String, String[]> storeInstalled() {
+        java.util.LinkedHashMap<String, String[]> m = new java.util.LinkedHashMap<>();
+        byte[] b = readBytes(new File(storeDir(), "installed.tsv"));
+        if (b == null) return m;
+        for (String ln : new String(b, StandardCharsets.UTF_8).split("\n")) {
+            String[] p = ln.split("\t", -1);
+            if (p.length >= 3 && !p[0].isEmpty())
+                m.put(p[0], new String[] { p[1], p[2], p.length > 3 ? p[3] : "", p.length > 4 ? p[4] : p[0] });
+        }
+        return m;
+    }
+
+    private static void storeWriteInstalled(java.util.Map<String, String[]> m) throws Exception {
+        StringBuilder b = new StringBuilder();
+        for (java.util.Map.Entry<String, String[]> e : m.entrySet()) {
+            String[] v = e.getValue();
+            b.append(e.getKey()).append('\t').append(v[0]).append('\t').append(v[1]).append('\t').append(v[2]).append('\t').append(v[3]).append('\n');
+        }
+        writeBytes(new File(storeDir(), "installed.tsv"), b.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String themes(String[] a) {
+        if (a.length < 2) return "2\n";
+        String verb = a[1];
+        try {
+            if (verb.equals("refresh")) return themesRefresh();
+            if (verb.equals("install")) return themesInstall(a.length > 2 ? a[2] : "");
+            if (verb.equals("remove")) return themesRemove(a.length > 2 ? a[2] : "");
+            if (verb.equals("previews")) return themesPreviews(a.length > 2 ? a[2] : "");
+            return "2\n";
+        } catch (Exception e) {
+            Log.w(Core.TAG, "themes " + verb, e);
+            String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            return ok("ERROR " + oneLine(m) + "\n");
+        }
+    }
+
+    /** refresh: fetch the store's index.json, check schema_version 1, keep it and the core's list (index.tsv) */
+    private static String themesRefresh() throws Exception {
+        storeDir().mkdirs();
+        byte[] raw = httpBytes(THEME_STORE + "index.json", 8 * 1024 * 1024, 15000);
+        JSONObject root = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+        if (root.optInt("schema_version", 0) != 1) throw new Exception("index schema " + root.optInt("schema_version", 0));
+        JSONArray arr = root.optJSONArray("themes");
+        if (arr == null) throw new Exception("no themes in the index");
+        StringBuilder tsv = new StringBuilder();
+        int n = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject t = arr.optJSONObject(i);
+            if (t == null) continue;
+            String id = oneLine(t.optString("id", "")), entry = oneLine(t.optString("entry", "")), ver = oneLine(t.optString("version", ""));
+            String dl = oneLine(t.optString("download", "")), sha = oneLine(t.optString("sha256", ""));
+            long size = t.optLong("size", 0);
+            if (!id.matches("[a-z][a-z0-9-]{0,47}") || !entry.equals(id + ".json") || !ver.matches("\\d+\\.\\d+\\.\\d+")) continue;
+            if (!dl.matches("packages/[a-z0-9.-]+\\.zip") || size <= 0 || size > 68L * 1024 * 1024) continue;
+            if (!sha.matches("[0-9a-f]{64}")) continue;
+            String type = oneLine(t.optString("type", "color"));
+            if (!type.equals("color") && !type.equals("layout")) type = "color";
+            String name = oneLine(t.optString("name", id)), author = oneLine(t.optString("author", "")), desc = oneLine(t.optString("description", ""));
+            String preview = oneLine(t.optString("preview", ""));
+            if (!preview.matches("shots/[a-z0-9.-]+-")) preview = "";
+            StringBuilder pal = new StringBuilder();
+            JSONArray pa = t.optJSONArray("palette");
+            if (pa != null) for (int k = 0; k < pa.length(); k++) {
+                String c = oneLine(pa.optString(k, ""));
+                if (c.matches("#[0-9a-fA-F]{6}")) {
+                    if (pal.length() > 0) pal.append(',');
+                    pal.append(c.substring(1).toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+            tsv.append(id).append('\t').append(name).append('\t').append(ver).append('\t').append(type).append('\t').append(size)
+               .append('\t').append(entry).append('\t').append(author).append('\t').append(pal).append('\t').append(preview)
+               .append('\t').append(desc).append('\n');
+            n++;
+        }
+        if (n == 0) throw new Exception("no themes in the index");
+        writeBytes(new File(storeDir(), "index.json"), raw);
+        writeBytes(new File(storeDir(), "index.tsv"), tsv.toString().getBytes(StandardCharsets.UTF_8));
+        return ok("OK " + n + "\n");
+    }
+
+    /** install / update: download the theme's zip (size and SHA-256 checked), unpack it into banana/themes, replace the
+     * old copy only when the new one is whole, and keep the record in installed.tsv */
+    private static String themesInstall(String id) throws Exception {
+        if (!id.matches("[a-z][a-z0-9-]{0,47}")) throw new Exception("bad id");
+        JSONArray arr = storeCatalog();
+        if (arr == null) throw new Exception("the store list isn't loaded");
+        JSONObject item = null;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject t = arr.optJSONObject(i);
+            if (t != null && id.equals(t.optString("id", ""))) { item = t; break; }
+        }
+        if (item == null) throw new Exception("not in the store");
+        String entry = oneLine(item.optString("entry", id + ".json")), ver = oneLine(item.optString("version", ""));
+        String dl = oneLine(item.optString("download", "")), sha = oneLine(item.optString("sha256", ""));
+        String type = oneLine(item.optString("type", "color")), name = oneLine(item.optString("name", id));
+        long size = item.optLong("size", 0);
+        if (!entry.equals(id + ".json") || !ver.matches("\\d+\\.\\d+\\.\\d+") || !dl.matches("packages/[a-z0-9.-]+\\.zip")
+            || size <= 0 || size > 68L * 1024 * 1024 || !sha.matches("[0-9a-f]{64}"))
+            throw new Exception("bad package info");
+        byte[] pkg = httpBytes(THEME_STORE + dl, size, 30000);
+        if (pkg.length != size) throw new Exception("wrong size");
+        if (!sha256(pkg).equals(sha)) throw new Exception("checksum mismatch");
+
+        File dir = themesDir();
+        if (!dir.mkdirs() && !dir.isDirectory()) throw new Exception("the card's banana/themes is not there");
+        File tmp = new File(storeDir(), "tmp-" + id);
+        deleteTree(tmp);
+        if (!tmp.mkdirs() && !tmp.isDirectory()) throw new Exception("couldn't write to the card");
+        long total = 0; int count = 0;
+        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(pkg))) {
+            for (java.util.zip.ZipEntry ze; (ze = zis.getNextEntry()) != null;) {
+                String nm = ze.getName();
+                if (nm.endsWith("/")) continue;
+                // (only the theme's own files: its entry JSON and its own folder; no paths of its own)
+                if (nm.startsWith("/") || nm.contains("\\") || nm.contains("..") || nm.indexOf(':') >= 0)
+                    throw new Exception("bad file name in the package");
+                if (!nm.equals(entry) && !nm.startsWith(id + "/")) throw new Exception("unexpected file in the package");
+                if (++count > 4000) throw new Exception("too many files in the package");
+                File out = new File(tmp, nm);
+                String cp = out.getCanonicalPath(), tp = tmp.getCanonicalPath() + File.separator;
+                if (!cp.startsWith(tp)) throw new Exception("bad path in the package");
+                File p = out.getParentFile();
+                if (p != null && !p.isDirectory() && !p.mkdirs()) throw new Exception("couldn't write to the card");
+                try (java.io.FileOutputStream fo = new java.io.FileOutputStream(out)) {
+                    byte[] buf = new byte[16384];
+                    for (int n; (n = zis.read(buf)) > 0;) {
+                        total += n;
+                        if (total > 68L * 1024 * 1024) throw new Exception("the package unpacks too big");
+                        fo.write(buf, 0, n);
+                    }
+                }
+            }
+        }
+        if (!new File(tmp, entry).isFile()) throw new Exception("no " + entry + " in the package");
+
+        // the new copy in place; the old one aside first, put back when anything fails
+        File trash = new File(storeDir(), "old-" + id);
+        deleteTree(trash);
+        trash.mkdirs();
+        File oldEntry = new File(dir, entry), oldFolder = new File(dir, id);
+        boolean hadEntry = oldEntry.exists(), hadFolder = oldFolder.exists(), movedEntry = false, movedFolder = false, placedEntry = false, placedFolder = false;
+        try {
+            if (hadEntry) { if (!moveFile(oldEntry, new File(trash, entry))) throw new Exception("couldn't replace " + entry); movedEntry = true; }
+            if (hadFolder) { if (!moveFile(oldFolder, new File(trash, id))) throw new Exception("couldn't replace " + id + "/"); movedFolder = true; }
+            if (!moveFile(new File(tmp, entry), oldEntry)) throw new Exception("couldn't write " + entry);
+            placedEntry = true;
+            File tmpFolder = new File(tmp, id);
+            if (tmpFolder.isDirectory()) {
+                if (!moveFile(tmpFolder, oldFolder)) throw new Exception("couldn't write " + id + "/");
+                placedFolder = true;
+            }
+        } catch (Exception e) {
+            if (placedEntry) oldEntry.delete();
+            if (placedFolder) deleteTree(oldFolder);
+            if (movedEntry) moveFile(new File(trash, entry), oldEntry);
+            if (movedFolder) moveFile(new File(trash, id), oldFolder);
+            deleteTree(tmp); deleteTree(trash);
+            throw e;
+        }
+        deleteTree(tmp); deleteTree(trash);
+        java.util.LinkedHashMap<String, String[]> recs = storeInstalled();
+        recs.put(id, new String[] { ver, entry, type, name });
+        storeWriteInstalled(recs);
+        return ok("OK " + id + " " + ver + "\n");
+    }
+
+    /** remove: the theme's entry JSON and its folder in banana/themes, and its record */
+    private static String themesRemove(String id) throws Exception {
+        if (!id.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) throw new Exception("bad id");
+        File dir = themesDir();
+        java.util.LinkedHashMap<String, String[]> recs = storeInstalled();
+        String[] r = recs.get(id);
+        String entry = r != null ? r[1] : id + ".json";
+        if (!entry.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,80}\\.json")) throw new Exception("bad entry");
+        File f = new File(dir, entry), folder = new File(dir, id);
+        if (!f.exists() && !folder.exists() && r == null) throw new Exception("it isn't installed");
+        deleteTree(folder);
+        if (f.exists() && !f.delete()) throw new Exception("couldn't delete " + entry);
+        if (r != null) { recs.remove(id); storeWriteInstalled(recs); }
+        return ok("OK " + id + "\n");
+    }
+
+    /** previews: the store's screenshots (home-top.png, home-bot.png) into banana/themes/.store/shots, the theme the core
+     * names in .store/priority first; stops after 3 failures in a row (offline) */
+    private static String themesPreviews(String priority) throws Exception {
+        JSONArray arr = storeCatalog();
+        if (arr == null) return ok("ERROR the store list isn't loaded\n");
+        java.util.LinkedHashMap<String, String> ids = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject t = arr.optJSONObject(i);
+            if (t == null) continue;
+            String id = oneLine(t.optString("id", "")), pv = oneLine(t.optString("preview", ""));
+            if (!id.matches("[a-z][a-z0-9-]{0,47}") || !pv.matches("shots/[a-z0-9.-]+-")) continue;
+            ids.put(id, pv);
+        }
+        File shots = new File(storeDir(), "shots");
+        shots.mkdirs();
+        File priFile = new File(storeDir(), "priority");
+        java.util.ArrayDeque<String> q = new java.util.ArrayDeque<>(ids.keySet());
+        int got = 0, fails = 0;
+        for (int guard = 0; !q.isEmpty() && guard < 400; guard++) {
+            String pri = oneLine(Core.read(priFile));
+            String id = !pri.isEmpty() && q.remove(pri) ? pri : q.removeFirst();
+            String pv = ids.get(id);
+            for (String side : new String[] { "top", "bot" }) {
+                File f = new File(shots, id + "-" + side + ".png");
+                if (f.length() > 0) continue;
+                try {
+                    byte[] img = httpBytes(THEME_STORE + pv + "home-" + side + ".png", 8 * 1024 * 1024, 8000);
+                    if (img.length == 0) throw new Exception("empty");
+                    writeBytes(f, img);
+                    got++; fails = 0;
+                } catch (Exception e) {
+                    if (++fails >= 3) return ok("OK " + got + "\n");
+                }
+            }
+        }
+        return ok("OK " + got + "\n");
     }
 
     private Platform() { }

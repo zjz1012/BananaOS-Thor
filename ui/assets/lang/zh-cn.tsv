@@ -3523,3 +3523,38 @@ settings		A opens it, Y marks, X: copy, move, rename, delete, unpack, a new fold
 settings		This card/Android/data can't be read: that isn't allowed. A opens it, Y marks, X: copy, move, rename, delete, unpack, a new folder. B goes up.	无法读取这张卡的 Android/data：没有权限。A 打开，Y 标记，X：复制、移动、重命名、删除、解压、新建文件夹。B 返回上级。
 settings		Seen as RG DS while this page is open.	此页面打开期间显示为 RG DS。
 settings		The people who made this version / BananaOS:	制作这个版本 / BananaOS 的人们：
+settings		Theme store	主题商店
+settings		Browse themes	浏览主题
+settings		Themes from BananaThemes: download them, update them, and remove the ones you don't want.	来自 BananaThemes 的主题：下载、更新，以及删除不再需要的主题。
+settings		Layout theme	布局主题
+settings		Colour theme	配色主题
+settings		Not installed	未安装
+settings		Installed	已安装
+settings		Update available	有可用更新
+settings		Update available ({from} to {to})	有可用更新（{from} → {to}）
+settings		Remove	移除
+settings		No themes yet	还没有主题
+settings		Checking the theme store...	正在检查主题商店…
+settings		Refreshing the theme store...	正在刷新主题商店…
+settings		Store refreshed	商店已刷新
+settings		Downloading {name}...	正在下载 {name}…
+settings		Updating {name}...	正在更新 {name}…
+settings		Removing {name}...	正在移除 {name}…
+settings		Installed {name}	已安装 {name}
+settings		Updated {name}	已更新 {name}
+settings		Removed {name}	已移除 {name}
+settings		Press X again to remove {name}.	再按一次 X 以移除 {name}。
+settings		It's in use: choose another theme first.	该主题正在使用中：请先选择其他主题。
+settings		Couldn't use this theme.	无法使用该主题。
+settings		The store couldn't be reached.	无法连接到主题商店。
+settings		The download didn't match the store's check.	下载内容与商店的校验不符。
+settings		It wasn't installed.	它尚未安装。
+settings		The store has no themes.	商店里没有主题。
+settings		Refresh the store first.	请先刷新商店。
+settings		Couldn't download the theme.	无法下载该主题。
+settings		Couldn't remove the theme.	无法移除该主题。
+settings		Couldn't refresh the store.	无法刷新商店。
+settings		In use · Update available	使用中 · 有可用更新
+settings		In use · Update available ({from} to {to})	使用中 · 有可用更新（{from} → {to}）
+settings		The store didn't answer in time.	商店没有及时响应。
+settings		The connection dropped: try again.	连接中断了：请重试。

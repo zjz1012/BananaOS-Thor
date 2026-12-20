@@ -4306,6 +4306,7 @@ int main(int argc, char** argv)
 		{
 			std::lock_guard<std::mutex> l(worker.uiLock);
 			if (settingsView.update(now)) dirty = true;	// a Wi-Fi scan came back, a network joined
+			if (settingsView.takeThemeDirty()) applySettings(Settings::THEME);	// the theme store updated the theme in use
 			if (settingsView.takeLibraryChanged()) roms.due = now;	// box art fetched: the library again, at home
 		}
 		// Play on the PC games hub: the game started as from its shelf

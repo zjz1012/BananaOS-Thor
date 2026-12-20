@@ -188,6 +188,8 @@ namespace banana
 		void gcShow(int view) { gcView = view; gcScreen = 0; gcList = gcRow = -1; if (gameComp) gameComp->want(view >= gcomp::NUM_PAGES ? -1 : view); }	// (tests)
 		// box art (banana-scrape) finished since the last call: the library is read again
 		bool takeLibraryChanged() { bool r = libChanged; libChanged = false; return r; }
+		// a theme file changed under the menu (the theme store updated the one in use): the host applies the theme again
+		bool takeThemeDirty() { bool r = themeDirty; themeDirty = false; return r; }
 
 		// what the host has to do after an input (ACTED: a page did something that changes no setting, as Files' copy or
 		// rename: the select sound alone, not CHANGED's settings.conf read again and the menu's texts made again)
@@ -386,7 +388,7 @@ namespace banana
 		std::string about, wifiInfo, ip;
 
 		// the Wi-Fi pages: the networks around, and the keyboard for a password (settings-wifi.cpp)
-		enum Page { LIST, NETWORKS, KEYBOARD, UPDATES, SETUP, GAME, ARTPICK, COLORS, BLUETOOTH, THEMES, CREDITS, PICKGAMES, FILES, BSHARE, SERVERS, SPEAKEREQ, QUICK, PCGAMES } page = LIST;
+		enum Page { LIST, NETWORKS, KEYBOARD, UPDATES, SETUP, GAME, ARTPICK, COLORS, BLUETOOTH, THEMES, THEMESTORE, CREDITS, PICKGAMES, FILES, BSHARE, SERVERS, SPEAKEREQ, QUICK, PCGAMES } page = LIST;
 		// Home server > Choose games: the server's games (banana-sync games), a system at a time, ticked to sync
 		struct PickGame { std::string sys, key, title; long long bytes = 0; bool on = false, there = false; };
 		std::vector<PickGame> pickGames;
@@ -844,6 +846,7 @@ namespace banana
 		std::string scrapeLine;				// that file's line, as last read
 		double scrapeNext = 0;
 		bool libChanged = false;
+		bool themeDirty = false;
 		bool scraping() const { return scrapeLine.compare(0, 8, "running ") == 0; }
 		bool pollScrape(double nowMs);		// true when the line changed
 		void startScrape();
@@ -1112,6 +1115,38 @@ namespace banana
 		std::vector<Chip> keyboardChips();
 		static constexpr int ROWS = 5;
 		static constexpr float SETUP_Y = 82, SETUP_PITCH = 66, SETUP_H = 58;	// the setup's choices on the bottom panel
+#ifdef __ANDROID__
+		// Theme store (BananaThemes): Settings' last tile on Android. Platform.java keeps the catalog and the records
+		// under banana/themes/.store (index.tsv, installed.tsv, shots/<id>-top|bot.png); a download, an update and a
+		// removal go through the themes tool, a refresh and the previews in the background
+		struct StoreItem { std::string id, name, version, type, entry, author, palette, preview, description; long long size = 0; };
+		std::vector<StoreItem> storeItems;
+		std::map<std::string, std::pair<std::string, std::string>> storeInstalled;	// id -> version, entry
+		int stSel = 0, stTop = 0;
+		wifi::Job storeJob, shotJob;
+		bool storeBusy = false, shotBusy = false;	// (the job was started and its answer not taken yet)
+		std::string storeVerb, storeTarget;			// what storeJob runs: refresh | install | remove, and the theme
+		std::string storeMsg;						// the page's line: progress, the last answer, an error
+		std::string storeArm;						// the theme a second X removes
+		bool storeErr = false;						// storeMsg is a failure (the accent colour)
+		bool storeQuiet = false;					// an error says nothing (a refresh with a list already on the card)
+		bool storeHad = false;					// (an install replacing a copy on the card: "Updated", not "Installed")
+		double shotNext = 0;						// redraws while the previews come in
+		void openStore();
+		void storeLoad();
+		void storeStart(const std::string& verb, const std::string& id = "", bool quiet = false);
+		bool storeUpdate();							// (update's part) true when something changed
+		void storeShots();							// the previews not on the card yet, the picked theme first
+		void storePicked();							// selection moved: priority, the previews, the arm cleared
+		Result storeUse(const std::string& id);		// use the theme in Settings' Theme list (Result::THEME)
+		Result pressStore(Key k);
+		Result touchStore(float cx, float cy);
+		void renderStore();
+		std::vector<Chip> storeChips();
+		int storeState(const StoreItem& s) const;	// 0 not installed, 1 installed, 2 update available, 3 in use
+		bool storeInUse(const StoreItem& s) const;
+		rnds::TexPtr storeShot(const StoreItem& s, bool bottom);
+#endif
 	};
 
 	// key = value files: the line for key changed (or added), the rest kept; written beside and renamed over
